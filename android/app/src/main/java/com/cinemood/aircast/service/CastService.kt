@@ -491,7 +491,7 @@ class CastService : Service() {
 
     private suspend fun castDoodleAnimationFile(file: File) {
         if (!file.isFile) return
-        stopCurrentPlaybackOnly()
+        stopCurrentPlaybackOnly(sendStop = false)
         _state.update {
             it.copy(
                 isBusy = true,
@@ -536,7 +536,7 @@ class CastService : Service() {
     }
 
     private suspend fun castAmbientScene(scene: AmbientScene) {
-        stopCurrentPlaybackOnly()
+        stopCurrentPlaybackOnly(sendStop = scene.isClock)
         currentAmbientScene = scene
         if (scene.isClock) {
             _state.update {
@@ -851,7 +851,7 @@ class CastService : Service() {
             handleError("Файл не найден: ${file.name}", Exception("Missing file"))
             return
         }
-        stopCurrentPlaybackOnly()
+        stopCurrentPlaybackOnly(sendStop = false)
         currentLocalVideoUri = Uri.fromFile(file)
         _state.update {
             it.copy(
@@ -896,7 +896,7 @@ class CastService : Service() {
     }
 
     private suspend fun castLocalVideo(uri: Uri) {
-        stopCurrentPlaybackOnly()
+        stopCurrentPlaybackOnly(sendStop = false)
         currentLocalVideoUri = uri
         _state.update {
             it.copy(
@@ -1070,7 +1070,14 @@ class CastService : Service() {
         startPos: Double,
         resumeKey: String?
     ) {
-        val client = AirPlayClient(cubeIp)
+        // Reuse existing AirPlay session on the same cube to avoid unnecessary POST /stop speaker pop
+        val existing = airPlay
+        val client = if (existing != null && existing.cubeIp == cubeIp) {
+            existing
+        } else {
+            existing?.stop()
+            AirPlayClient(cubeIp)
+        }
         airPlay = client
         currentMediaUrl = mediaUrl
         currentResumeKey = resumeKey
@@ -1080,18 +1087,31 @@ class CastService : Service() {
         }
 
         _state.update { it.copy(title = title, sourceBadge = badge, statusText = "Запуск на кубике…") }
+
+        // Brief mute during video switch to suppress Allwinner A33 audio pop
+        val targetVol = if (_state.value.isMuted) 0f else _state.value.volume
+        try {
+            client.setVolume(0f)
+        } catch (_: Exception) {
+        }
+
         val playStatus = client.play(mediaUrl, 0.0)
         if (playStatus !in 200..299) {
             throw Exception("Кубик отклонил /play (HTTP $playStatus)")
         }
-        delay(900)
+        delay(800)
         client.rate(1.0)
         if (startPos > 15.0) {
-            delay(500)
+            delay(450)
             try {
                 client.scrub(startPos)
             } catch (_: Exception) {
             }
+        }
+        delay(250)
+        try {
+            client.setVolume(targetVol)
+        } catch (_: Exception) {
         }
 
         _state.update {
@@ -1114,19 +1134,29 @@ class CastService : Service() {
         pollJob?.cancel()
         pollJob = scope.launch {
             var tick = 0
+            var everPlayed = false
+            var lastLoopAttemptMs = 0L
+            var zeroAfterPlayCount = 0
+
             while (isActive && airPlay === client) {
                 tick++
+                val isLoop = _state.value.loopEnabled
                 try {
                     val info = client.playbackInfo()
                     val pos = info.position
                     val dur = info.duration
                     val rate = info.rate
 
+                    if (dur != null && dur > 2.0 && pos != null && pos > 0.3) {
+                        everPlayed = true
+                        zeroAfterPlayCount = 0
+                    }
+
                     if (pos != null || dur != null) {
                         _state.update { cur ->
                             cur.copy(
                                 positionSec = pos ?: cur.positionSec,
-                                durationSec = dur ?: cur.durationSec,
+                                durationSec = if (dur != null && dur > 0.1) dur else cur.durationSec,
                                 isPlaying = if (rate != null) rate > 0.01 else cur.isPlaying,
                                 statusText = if ((rate ?: if (cur.isPlaying) 1.0 else 0.0) > 0.01) {
                                     "Воспроизведение"
@@ -1138,25 +1168,47 @@ class CastService : Service() {
 
                         // Periodically persist Resume position for long videos
                         val rKey = currentResumeKey
-                        if (rKey != null && tick % 5 == 0 && pos != null && dur != null && dur > 60.0) {
+                        if (rKey != null && tick % 10 == 0 && pos != null && dur != null && dur > 60.0) {
                             if (pos > 15.0 && dur - pos > 20.0) {
                                 saveResumePos(rKey, pos)
                             }
                         }
 
-                        if (dur != null && pos != null && dur > 2.0 && pos >= dur - 0.9) {
-                            if (_state.value.loopEnabled) {
-                                try {
-                                    client.scrub(0.0)
-                                    client.rate(1.0)
-                                } catch (_: Exception) {
-                                    val url = currentMediaUrl
-                                    if (url != null) {
-                                        client.play(url, 0.0)
-                                        delay(400)
+                        val nowMs = System.currentTimeMillis()
+                        val nearEnd = dur != null && pos != null && dur > 2.0 &&
+                            pos >= dur - (if (isLoop) 0.75 else 0.8)
+
+                        // Detect EOF where AirReceiver closed the player and now reports dur=0, pos=0
+                        val eofReset = everPlayed &&
+                            (dur == null || dur < 0.5) &&
+                            (pos == null || pos < 0.1)
+
+                        if (eofReset) {
+                            zeroAfterPlayCount++
+                        }
+
+                        if (nearEnd) {
+                            if (isLoop) {
+                                if (nowMs - lastLoopAttemptMs > 1800L) {
+                                    lastLoopAttemptMs = nowMs
+                                    try {
+                                        client.scrub(0.0)
                                         client.rate(1.0)
+                                    } catch (_: Exception) {
+                                        restartLoopPlayback(client)
                                     }
                                 }
+                            } else {
+                                currentResumeKey?.let { clearResumePos(it) }
+                                addLog("Видео завершено")
+                                stopCasting(stopService = true)
+                                return@launch
+                            }
+                        } else if (eofReset && zeroAfterPlayCount >= 2) {
+                            if (isLoop) {
+                                zeroAfterPlayCount = 0
+                                lastLoopAttemptMs = nowMs
+                                restartLoopPlayback(client)
                             } else {
                                 currentResumeKey?.let { clearResumePos(it) }
                                 addLog("Видео завершено")
@@ -1167,13 +1219,9 @@ class CastService : Service() {
                     }
                 } catch (e: Exception) {
                     if (_state.value.loopEnabled && currentMediaUrl != null) {
-                        // Seamless reconnect on loop
                         try {
                             delay(500)
-                            val url = currentMediaUrl!!
-                            client.play(url, 0.0)
-                            delay(600)
-                            client.rate(1.0)
+                            restartLoopPlayback(client)
                             continue
                         } catch (_: Exception) {
                         }
@@ -1190,8 +1238,26 @@ class CastService : Service() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     return@launch
                 }
-                delay(1000)
+                delay(if (isLoop) 350L else 1000L)
             }
+        }
+    }
+
+    private suspend fun restartLoopPlayback(client: AirPlayClient) {
+        val url = currentMediaUrl ?: return
+        addLog("Повтор видео (Loop)…")
+        val targetVol = if (_state.value.isMuted) 0f else _state.value.volume
+        try {
+            client.setVolume(0f)
+        } catch (_: Exception) {
+        }
+        client.play(url, 0.0)
+        delay(650)
+        client.rate(1.0)
+        delay(200)
+        try {
+            client.setVolume(targetVol)
+        } catch (_: Exception) {
         }
     }
 
@@ -1339,7 +1405,7 @@ class CastService : Service() {
         }
     }
 
-    private fun stopCurrentPlaybackOnly() {
+    private fun stopCurrentPlaybackOnly(sendStop: Boolean = true) {
         pollJob?.cancel()
         slideshowJob?.cancel()
         clockJob?.cancel()
@@ -1349,8 +1415,10 @@ class CastService : Service() {
         currentAmbientScene = null
         currentMediaUrl = null
         currentResumeKey = null
-        airPlay?.stop()
-        airPlay = null
+        if (sendStop) {
+            airPlay?.stop()
+            airPlay = null
+        }
     }
 
     private fun stopCasting(stopService: Boolean) {
