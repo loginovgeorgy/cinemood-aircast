@@ -143,7 +143,15 @@ phone or tablet **without a PC**:
   (e.g., `ororo.tv`) — captures `.m3u8`/`.mp4` streams with `Cookie`/`Referer`
   and proxies them over plain LAN HTTP to the cube.
 - **Photos & slideshows** via native AirPlay `PUT /photo` (with EXIF rotation
-  and 1280px scaling), including multi-photo Share from Google Photos.
+  and 1280px scaling), configurable interval (`3/5/10/30s`), shuffle, and
+  multi-photo Share from Google Photos.
+- **Built-in offline Ambient & Nightlight scenes** (procedurally encoded on
+  device at `768×432` H.264 & cached): Snowy Alps window, Christmas tree,
+  Fireworks, Moonlit lake from a tent, Starry sky, Aquarium, Fractals,
+  Fireplace, and an ultra-low-power ceiling Night Clock.
+- **Projector remote controls**: Sleep timer (`15/30/45/60m`), Loop,
+  auto-Resume for long videos, `±15s` / `±1m` seek, and `0°/90°/180°/270°`
+  rotation.
 - **Smart discovery**: SSDP + mDNS + fast unicast TCP/7000 subnet scan across
   Wi-Fi and Hotspot interfaces (works across 5 GHz ↔ 2.4 GHz routers and
   Hotspot + 4G/5G).

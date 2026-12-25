@@ -17,6 +17,8 @@ import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.cinemood.aircast.R
+import com.cinemood.aircast.media.AmbientGenerator
+import com.cinemood.aircast.media.AmbientScene
 import com.cinemood.aircast.media.OfflineDownloader
 import com.cinemood.aircast.media.PhotoHelper
 import com.cinemood.aircast.media.PreparedVideo
@@ -42,9 +44,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.random.Random
 
 enum class CastMode {
     IDLE,
@@ -69,6 +73,10 @@ data class CastState(
     val photoIndex: Int = 0,
     val photoCount: Int = 0,
     val slideshowRunning: Boolean = false,
+    val slideshowIntervalSec: Int = 5,
+    val slideshowShuffle: Boolean = false,
+    val loopEnabled: Boolean = false,
+    val sleepRemainingSec: Int = 0,
     val autoOptimize: Boolean = true,
     val rotationDeg: Int = 0,
     val preparedVideos: List<PreparedVideo> = emptyList(),
@@ -101,12 +109,17 @@ class CastService : Service() {
         const val ACTION_CAST_CAPTURED = "com.cinemood.aircast.ACTION_CAST_CAPTURED"
         const val ACTION_DOWNLOAD_CAPTURED = "com.cinemood.aircast.ACTION_DOWNLOAD_CAPTURED"
         const val ACTION_CAST_PHOTOS = "com.cinemood.aircast.ACTION_CAST_PHOTOS"
+        const val ACTION_CAST_AMBIENT = "com.cinemood.aircast.ACTION_CAST_AMBIENT"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.cinemood.aircast.ACTION_TOGGLE_PLAY_PAUSE"
+        const val ACTION_TOGGLE_LOOP = "com.cinemood.aircast.ACTION_TOGGLE_LOOP"
+        const val ACTION_CYCLE_SLEEP_TIMER = "com.cinemood.aircast.ACTION_CYCLE_SLEEP_TIMER"
         const val ACTION_SEEK = "com.cinemood.aircast.ACTION_SEEK"
         const val ACTION_SEEK_DELTA = "com.cinemood.aircast.ACTION_SEEK_DELTA"
         const val ACTION_PHOTO_NEXT = "com.cinemood.aircast.ACTION_PHOTO_NEXT"
         const val ACTION_PHOTO_PREV = "com.cinemood.aircast.ACTION_PHOTO_PREV"
         const val ACTION_TOGGLE_SLIDESHOW = "com.cinemood.aircast.ACTION_TOGGLE_SLIDESHOW"
+        const val ACTION_CYCLE_SLIDESHOW_INTERVAL = "com.cinemood.aircast.ACTION_CYCLE_SLIDESHOW_INTERVAL"
+        const val ACTION_TOGGLE_SLIDESHOW_SHUFFLE = "com.cinemood.aircast.ACTION_TOGGLE_SLIDESHOW_SHUFFLE"
         const val ACTION_STOP = "com.cinemood.aircast.ACTION_STOP"
 
         const val EXTRA_CUBE_IP = "extra_cube_ip"
@@ -119,6 +132,7 @@ class CastService : Service() {
         const val EXTRA_HEADER_KEYS = "extra_header_keys"
         const val EXTRA_HEADER_VALUES = "extra_header_values"
         const val EXTRA_FILE_PATH = "extra_file_path"
+        const val EXTRA_AMBIENT_ID = "extra_ambient_id"
         const val EXTRA_AUTO_OPTIMIZE = "extra_auto_optimize"
         const val EXTRA_POSITION = "extra_position"
         const val EXTRA_DELTA = "extra_delta"
@@ -139,7 +153,8 @@ class CastService : Service() {
                 ACTION_DOWNLOAD_URL,
                 ACTION_CAST_CAPTURED,
                 ACTION_DOWNLOAD_CAPTURED,
-                ACTION_CAST_PHOTOS
+                ACTION_CAST_PHOTOS,
+                ACTION_CAST_AMBIENT
             )
             if (needsForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -155,10 +170,15 @@ class CastService : Service() {
     private var activeTaskJob: Job? = null
     private var pollJob: Job? = null
     private var slideshowJob: Job? = null
+    private var clockJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private var currentPhotoUris: List<Uri> = emptyList()
     private var currentRemotePhotoBytes: ByteArray? = null
     private var currentLocalVideoUri: Uri? = null
+    private var currentAmbientScene: AmbientScene? = null
+    private var currentMediaUrl: String? = null
+    private var currentResumeKey: String? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -214,16 +234,32 @@ class CastService : Service() {
                 _state.update { it.copy(rotationDeg = nextRot) }
                 addLog("Поворот: ${nextRot}°")
 
-                // Apply immediately if currently viewing a photo or playing a local video
-                when (_state.value.mode) {
-                    CastMode.PHOTO -> scope.launch { reapplyPhotoRotation() }
-                    CastMode.VIDEO -> {
+                when {
+                    currentAmbientScene == AmbientScene.CLOCK -> scope.launch { renderAndSendClock() }
+                    currentAmbientScene != null && !_state.value.isBusy -> {
+                        val sc = currentAmbientScene!!
+                        launchTask { castAmbientScene(sc) }
+                    }
+                    _state.value.mode == CastMode.PHOTO -> scope.launch { reapplyPhotoRotation() }
+                    _state.value.mode == CastMode.VIDEO -> {
                         val localUri = currentLocalVideoUri
                         if (localUri != null && !_state.value.isBusy) {
                             launchTask { castLocalVideo(localUri) }
                         }
                     }
-                    else -> {}
+                }
+            }
+            ACTION_TOGGLE_LOOP -> {
+                val next = !_state.value.loopEnabled
+                _state.update { it.copy(loopEnabled = next) }
+                addLog("Повтор (Loop): ${if (next) "ВКЛ" else "ВЫКЛ"}")
+            }
+            ACTION_CYCLE_SLEEP_TIMER -> cycleSleepTimer()
+            ACTION_CAST_AMBIENT -> {
+                val scene = AmbientScene.fromId(intent.getStringExtra(EXTRA_AMBIENT_ID))
+                if (scene != null) {
+                    startForegroundCompat("Запуск: ${scene.label}")
+                    launchTask { castAmbientScene(scene) }
                 }
             }
             ACTION_CAST_LOCAL_VIDEO -> {
@@ -292,6 +328,22 @@ class CastService : Service() {
             ACTION_PHOTO_NEXT -> scope.launch { stepPhoto(+1) }
             ACTION_PHOTO_PREV -> scope.launch { stepPhoto(-1) }
             ACTION_TOGGLE_SLIDESHOW -> toggleSlideshow()
+            ACTION_CYCLE_SLIDESHOW_INTERVAL -> {
+                val cur = _state.value.slideshowIntervalSec
+                val next = when (cur) {
+                    3 -> 5
+                    5 -> 10
+                    10 -> 30
+                    else -> 3
+                }
+                _state.update { it.copy(slideshowIntervalSec = next) }
+                addLog("Интервал слайдшоу: ${next}с")
+            }
+            ACTION_TOGGLE_SLIDESHOW_SHUFFLE -> {
+                val next = !_state.value.slideshowShuffle
+                _state.update { it.copy(slideshowShuffle = next) }
+                addLog("Перемешивание фото: ${if (next) "ВКЛ" else "ВЫКЛ"}")
+            }
             ACTION_STOP -> scope.launch { stopCasting(stopService = true) }
         }
         return START_NOT_STICKY
@@ -325,6 +377,131 @@ class CastService : Service() {
             } catch (_: CancellationException) {
                 addLog("Операция отменена")
             }
+        }
+    }
+
+    private fun cycleSleepTimer() {
+        val cur = _state.value.sleepRemainingSec
+        val nextMinutes = when {
+            cur <= 0 -> 15
+            cur <= 15 * 60 -> 30
+            cur <= 30 * 60 -> 45
+            cur <= 45 * 60 -> 60
+            else -> 0
+        }
+        sleepTimerJob?.cancel()
+        if (nextMinutes == 0) {
+            _state.update { it.copy(sleepRemainingSec = 0) }
+            addLog("Таймер сна: ВЫКЛ")
+            return
+        }
+        val totalSec = nextMinutes * 60
+        _state.update { it.copy(sleepRemainingSec = totalSec) }
+        addLog("Таймер сна: $nextMinutes мин")
+        sleepTimerJob = scope.launch {
+            var rem = totalSec
+            while (isActive && rem > 0) {
+                delay(1000)
+                rem--
+                _state.update { it.copy(sleepRemainingSec = rem) }
+            }
+            if (isActive && rem == 0) {
+                addLog("Таймер сна сработал — выключаю трансляцию")
+                stopCasting(stopService = true)
+            }
+        }
+    }
+
+    private suspend fun castAmbientScene(scene: AmbientScene) {
+        stopCurrentPlaybackOnly()
+        currentAmbientScene = scene
+        if (scene.isClock) {
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    errorText = null,
+                    mode = CastMode.PHOTO,
+                    title = "Ночные часы",
+                    sourceBadge = "ЧАСЫ",
+                    photoIndex = 0,
+                    photoCount = 1,
+                    slideshowRunning = false,
+                    statusText = "Подключение к кубику…"
+                )
+            }
+            try {
+                val cubeIp = ensureCubeReady() ?: return
+                acquireLocks()
+                airPlay = AirPlayClient(cubeIp)
+                renderAndSendClock()
+                _state.update { it.copy(isBusy = false, statusText = "Обновляется каждую минуту") }
+                clockJob?.cancel()
+                clockJob = scope.launch {
+                    var lastMinute = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+                    while (isActive && currentAmbientScene == AmbientScene.CLOCK) {
+                        delay(10_000)
+                        val nowMin = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+                        if (nowMin != lastMinute) {
+                            lastMinute = nowMin
+                            renderAndSendClock()
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleError("Ошибка часов: ${e.message}", e)
+            }
+            return
+        }
+
+        _state.update {
+            it.copy(
+                isBusy = true,
+                errorText = null,
+                mode = CastMode.VIDEO,
+                title = scene.label,
+                sourceBadge = "НОЧНИК",
+                loopEnabled = true,
+                statusText = "Подключение к кубику…"
+            )
+        }
+        try {
+            val cubeIp = ensureCubeReady() ?: return
+            acquireLocks()
+            httpServer.start()
+            val phoneIp = CubeDiscovery.detectLocalIpForPeer(cubeIp)
+            val rot = _state.value.rotationDeg
+
+            _state.update { it.copy(statusText = "Генерация сцены: 0%") }
+            val file = AmbientGenerator.getOrGenerateVideo(
+                context = this,
+                scene = scene,
+                rotationClockwiseDeg = rot,
+                onProgress = { pct -> _state.update { it.copy(statusText = "Генерация сцены: $pct%") } },
+                onLog = { addLog(it) }
+            )
+            val mediaUrl = httpServer.registerLocalFile(phoneIp, file, file.name)
+            startVideoSession(cubeIp, mediaUrl, scene.label, "НОЧНИК", startPos = 0.0, resumeKey = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleError("Ошибка сцены: ${e.message}", e)
+        }
+    }
+
+    private suspend fun renderAndSendClock() {
+        val client = airPlay ?: return
+        try {
+            val jpeg = AmbientGenerator.renderNightClockJpeg(_state.value.rotationDeg)
+            val st = client.sendPhoto(jpeg, "None")
+            if (st in 200..299) {
+                val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                _state.update { it.copy(title = "Ночные часы ($timeStr)") }
+                updateNotification("Ночные часы: $timeStr")
+            }
+        } catch (e: Exception) {
+            addLog("Ошибка обновления часов: ${e.message}")
         }
     }
 
@@ -478,7 +655,7 @@ class CastService : Service() {
                     finishOfflineDownload(out)
                 }
                 is ResolvedMedia.RemoteImage -> {
-                    throw Exception("Это картинка — используйте кнопку «Отправить на кубик»")
+                    throw Exception("Это картинка — используйте кнопку «На кубик»")
                 }
             }
         } catch (e: CancellationException) {
@@ -558,6 +735,7 @@ class CastService : Service() {
                 isBusy = true,
                 errorText = null,
                 title = file.name,
+                loopEnabled = false,
                 statusText = "Подключение к кубику…",
                 mode = CastMode.VIDEO
             )
@@ -582,9 +760,11 @@ class CastService : Service() {
                 file
             }
 
+            val rKey = makeResumeKey(file.name)
+            val savedPos = loadResumePos(rKey)
             val mediaUrl = httpServer.registerLocalFile(phoneIp, serveFile, serveFile.name)
             addLog("Офлайн-файл: ${serveFile.name} -> $mediaUrl")
-            startVideoSession(cubeIp, mediaUrl, file.name, "ОФЛАЙН 480p")
+            startVideoSession(cubeIp, mediaUrl, file.name, "ОФЛАЙН 480p", startPos = savedPos, resumeKey = rKey)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -599,6 +779,7 @@ class CastService : Service() {
             it.copy(
                 isBusy = true,
                 errorText = null,
+                loopEnabled = false,
                 statusText = "Подключение к кубику…",
                 mode = CastMode.VIDEO
             )
@@ -649,8 +830,10 @@ class CastService : Service() {
                 displayTitle = fileName
             }
 
+            val rKey = makeResumeKey(displayTitle)
+            val savedPos = loadResumePos(rKey)
             addLog("Локальный файл: $displayTitle -> $mediaUrl")
-            startVideoSession(cubeIp, mediaUrl, displayTitle, badge)
+            startVideoSession(cubeIp, mediaUrl, displayTitle, badge, startPos = savedPos, resumeKey = rKey)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -670,6 +853,7 @@ class CastService : Service() {
                 isBusy = true,
                 errorText = null,
                 title = title,
+                loopEnabled = false,
                 statusText = "Подключение веб-потока…",
                 mode = CastMode.VIDEO
             )
@@ -685,7 +869,7 @@ class CastService : Service() {
                 httpServer.registerRemoteProxy(phoneIp, url, headers)
             }
             addLog("Веб-поток (${if (isHls) "HLS" else "MP4"}): $proxied")
-            startVideoSession(cubeIp, proxied, title, if (isHls) "WEB HLS" else "WEB")
+            startVideoSession(cubeIp, proxied, title, if (isHls) "WEB HLS" else "WEB", startPos = 0.0, resumeKey = null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -699,6 +883,7 @@ class CastService : Service() {
             it.copy(
                 isBusy = true,
                 errorText = null,
+                loopEnabled = false,
                 statusText = "Разбор ссылки…",
                 mode = CastMode.VIDEO
             )
@@ -714,12 +899,12 @@ class CastService : Service() {
                 is ResolvedMedia.DirectVideo -> {
                     val proxied = httpServer.registerRemoteProxy(phoneIp, resolved.url, resolved.headers)
                     addLog("Прокси видео: $proxied")
-                    startVideoSession(cubeIp, proxied, resolved.title, resolved.sourceLabel)
+                    startVideoSession(cubeIp, proxied, resolved.title, resolved.sourceLabel, startPos = 0.0, resumeKey = null)
                 }
                 is ResolvedMedia.HlsStream -> {
                     val proxied = httpServer.registerHlsProxy(phoneIp, resolved.url, resolved.headers)
                     addLog("Прокси HLS: $proxied")
-                    startVideoSession(cubeIp, proxied, resolved.title, resolved.sourceLabel)
+                    startVideoSession(cubeIp, proxied, resolved.title, resolved.sourceLabel, startPos = 0.0, resumeKey = null)
                 }
                 is ResolvedMedia.RemoteImage -> {
                     currentRemotePhotoBytes = resolved.jpegBytes
@@ -758,10 +943,18 @@ class CastService : Service() {
         cubeIp: String,
         mediaUrl: String,
         title: String,
-        badge: String
+        badge: String,
+        startPos: Double,
+        resumeKey: String?
     ) {
         val client = AirPlayClient(cubeIp)
         airPlay = client
+        currentMediaUrl = mediaUrl
+        currentResumeKey = resumeKey
+
+        if (startPos > 15.0) {
+            addLog("Продолжение с ${startPos.toInt() / 60}:${"%02d".format(startPos.toInt() % 60)}")
+        }
 
         _state.update { it.copy(title = title, sourceBadge = badge, statusText = "Запуск на кубике…") }
         val playStatus = client.play(mediaUrl, 0.0)
@@ -770,6 +963,13 @@ class CastService : Service() {
         }
         delay(900)
         client.rate(1.0)
+        if (startPos > 15.0) {
+            delay(500)
+            try {
+                client.scrub(startPos)
+            } catch (_: Exception) {
+            }
+        }
 
         _state.update {
             it.copy(
@@ -778,7 +978,7 @@ class CastService : Service() {
                 title = title,
                 sourceBadge = badge,
                 isPlaying = true,
-                positionSec = 0.0,
+                positionSec = startPos,
                 durationSec = 0.0,
                 statusText = "Воспроизведение"
             )
@@ -790,7 +990,9 @@ class CastService : Service() {
     private fun startKeepAliveLoop(client: AirPlayClient) {
         pollJob?.cancel()
         pollJob = scope.launch {
+            var tick = 0
             while (isActive && airPlay === client) {
+                tick++
                 try {
                     val info = client.playbackInfo()
                     val pos = info.position
@@ -810,13 +1012,49 @@ class CastService : Service() {
                                 }
                             )
                         }
-                        if (dur != null && pos != null && dur > 2.0 && pos >= dur - 0.8) {
-                            addLog("Видео завершено")
-                            stopCasting(stopService = true)
-                            return@launch
+
+                        // Periodically persist Resume position for long videos
+                        val rKey = currentResumeKey
+                        if (rKey != null && tick % 5 == 0 && pos != null && dur != null && dur > 60.0) {
+                            if (pos > 15.0 && dur - pos > 20.0) {
+                                saveResumePos(rKey, pos)
+                            }
+                        }
+
+                        if (dur != null && pos != null && dur > 2.0 && pos >= dur - 0.9) {
+                            if (_state.value.loopEnabled) {
+                                try {
+                                    client.scrub(0.0)
+                                    client.rate(1.0)
+                                } catch (_: Exception) {
+                                    val url = currentMediaUrl
+                                    if (url != null) {
+                                        client.play(url, 0.0)
+                                        delay(400)
+                                        client.rate(1.0)
+                                    }
+                                }
+                            } else {
+                                currentResumeKey?.let { clearResumePos(it) }
+                                addLog("Видео завершено")
+                                stopCasting(stopService = true)
+                                return@launch
+                            }
                         }
                     }
                 } catch (e: Exception) {
+                    if (_state.value.loopEnabled && currentMediaUrl != null) {
+                        // Seamless reconnect on loop
+                        try {
+                            delay(500)
+                            val url = currentMediaUrl!!
+                            client.play(url, 0.0)
+                            delay(600)
+                            client.rate(1.0)
+                            continue
+                        } catch (_: Exception) {
+                        }
+                    }
                     addLog("Сессия AirPlay прервана: ${e.message}")
                     _state.update {
                         it.copy(
@@ -899,17 +1137,25 @@ class CastService : Service() {
                 sourceBadge = "ФОТО",
                 photoIndex = safeIdx,
                 photoCount = list.size,
-                statusText = if (it.slideshowRunning) "Слайдшоу (5 сек)" else "Показ фото"
+                statusText = if (it.slideshowRunning) "Слайдшоу (${it.slideshowIntervalSec}с)" else "Показ фото"
             )
         }
         updateNotification(label)
     }
 
     private suspend fun stepPhoto(delta: Int) {
-        if (currentPhotoUris.isEmpty()) return
-        val transition = if (delta >= 0) "SlideLeft" else "SlideRight"
+        val list = currentPhotoUris
+        if (list.isEmpty()) return
+        val nextIdx = if (_state.value.slideshowShuffle && list.size > 2 && delta > 0) {
+            var candidate = Random.nextInt(list.size)
+            if (candidate == _state.value.photoIndex) candidate = (candidate + 1) % list.size
+            candidate
+        } else {
+            _state.value.photoIndex + delta
+        }
+        val transition = if (delta >= 0) "Dissolve" else "SlideRight"
         try {
-            showPhotoAt(_state.value.photoIndex + delta, transition)
+            showPhotoAt(nextIdx, transition)
         } catch (e: Exception) {
             addLog("Ошибка переключения фото: ${e.message}")
         }
@@ -921,13 +1167,13 @@ class CastService : Service() {
         _state.update {
             it.copy(
                 slideshowRunning = nowRunning,
-                statusText = if (nowRunning) "Слайдшоу (5 сек)" else "Показ фото"
+                statusText = if (nowRunning) "Слайдшоу (${it.slideshowIntervalSec}с)" else "Показ фото"
             )
         }
         if (nowRunning && currentPhotoUris.size > 1) {
             slideshowJob = scope.launch {
                 while (isActive && _state.value.slideshowRunning) {
-                    delay(5000)
+                    delay(_state.value.slideshowIntervalSec * 1000L)
                     if (_state.value.slideshowRunning) {
                         stepPhoto(+1)
                     }
@@ -973,9 +1219,13 @@ class CastService : Service() {
     private fun stopCurrentPlaybackOnly() {
         pollJob?.cancel()
         slideshowJob?.cancel()
+        clockJob?.cancel()
         currentPhotoUris = emptyList()
         currentRemotePhotoBytes = null
         currentLocalVideoUri = null
+        currentAmbientScene = null
+        currentMediaUrl = null
+        currentResumeKey = null
         airPlay?.stop()
         airPlay = null
     }
@@ -983,6 +1233,8 @@ class CastService : Service() {
     private fun stopCasting(stopService: Boolean) {
         activeTaskJob?.cancel()
         activeTaskJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
         stopCurrentPlaybackOnly()
         httpServer.stop()
         releaseLocks()
@@ -992,6 +1244,8 @@ class CastService : Service() {
                 isBusy = false,
                 isPlaying = false,
                 slideshowRunning = false,
+                loopEnabled = false,
+                sleepRemainingSec = 0,
                 positionSec = 0.0,
                 durationSec = 0.0,
                 photoIndex = 0,
@@ -1021,6 +1275,23 @@ class CastService : Service() {
             )
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun makeResumeKey(name: String): String {
+        val d = MessageDigest.getInstance("SHA-1").digest(name.toByteArray(Charsets.UTF_8))
+        return "resume_" + d.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun saveResumePos(key: String, pos: Double) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putFloat(key, pos.toFloat()).apply()
+    }
+
+    private fun loadResumePos(key: String): Double {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getFloat(key, 0f).toDouble()
+    }
+
+    private fun clearResumePos(key: String) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(key).apply()
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -1073,7 +1344,7 @@ class CastService : Service() {
                 "CINEMOOD AirCast",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Управление трансляцией и подготовкой видео для CINEMOOD"
+                description = "Управление трансляцией и ночником CINEMOOD"
             }
             nm.createNotificationChannel(channel)
         }
@@ -1153,6 +1424,7 @@ class CastService : Service() {
 
     override fun onDestroy() {
         activeTaskJob?.cancel()
+        sleepTimerJob?.cancel()
         stopCurrentPlaybackOnly()
         httpServer.stop()
         releaseLocks()

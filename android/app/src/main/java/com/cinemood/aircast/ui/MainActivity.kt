@@ -27,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.cinemood.aircast.R
 import com.cinemood.aircast.databinding.ActivityMainBinding
+import com.cinemood.aircast.media.AmbientScene
 import com.cinemood.aircast.media.PreparedVideo
 import com.cinemood.aircast.service.CastMode
 import com.cinemood.aircast.service.CastService
@@ -200,6 +201,12 @@ class MainActivity : AppCompatActivity() {
             CastService.sendCommand(this, CastService.ACTION_TOGGLE_PLAY_PAUSE)
         }
 
+        binding.btnBack60.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_SEEK_DELTA) {
+                putExtra(CastService.EXTRA_DELTA, -60.0)
+            }
+        }
+
         binding.btnBack15.setOnClickListener {
             CastService.sendCommand(this, CastService.ACTION_SEEK_DELTA) {
                 putExtra(CastService.EXTRA_DELTA, -15.0)
@@ -209,6 +216,51 @@ class MainActivity : AppCompatActivity() {
         binding.btnFwd15.setOnClickListener {
             CastService.sendCommand(this, CastService.ACTION_SEEK_DELTA) {
                 putExtra(CastService.EXTRA_DELTA, 15.0)
+            }
+        }
+
+        binding.btnFwd60.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_SEEK_DELTA) {
+                putExtra(CastService.EXTRA_DELTA, 60.0)
+            }
+        }
+
+        binding.btnLoop.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_TOGGLE_LOOP)
+        }
+
+        binding.btnSleepTimer.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_CYCLE_SLEEP_TIMER)
+        }
+
+        binding.btnPhotoSleep.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_CYCLE_SLEEP_TIMER)
+        }
+
+        binding.btnSlideInterval.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_CYCLE_SLIDESHOW_INTERVAL)
+        }
+
+        binding.btnSlideShuffle.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_TOGGLE_SLIDESHOW_SHUFFLE)
+        }
+
+        val ambientMap = mapOf(
+            binding.btnAmbAlps to AmbientScene.ALPS_WINDOW,
+            binding.btnAmbXmas to AmbientScene.CHRISTMAS,
+            binding.btnAmbFireworks to AmbientScene.FIREWORKS,
+            binding.btnAmbTent to AmbientScene.TENT_LAKE,
+            binding.btnAmbStars to AmbientScene.STARS,
+            binding.btnAmbAquarium to AmbientScene.AQUARIUM,
+            binding.btnAmbFractals to AmbientScene.FRACTALS,
+            binding.btnAmbFire to AmbientScene.FIREPLACE,
+            binding.btnAmbClock to AmbientScene.CLOCK
+        )
+        for ((btn, scene) in ambientMap) {
+            btn.setOnClickListener {
+                CastService.sendCommand(this, CastService.ACTION_CAST_AMBIENT) {
+                    putExtra(CastService.EXTRA_AMBIENT_ID, scene.id)
+                }
             }
         }
 
@@ -314,8 +366,21 @@ class MainActivity : AppCompatActivity() {
             binding.btnStop.text =
                 if (st.mode == CastMode.PREPARING || st.isBusy) "Отменить" else "Остановить"
 
+            val sleepText = if (st.sleepRemainingSec > 0) {
+                "⏲ ${formatTime(st.sleepRemainingSec.toDouble())}"
+            } else {
+                "⏲ Сон: Выкл"
+            }
+            binding.btnSleepTimer.text = sleepText
+            binding.btnPhotoSleep.text = if (st.sleepRemainingSec > 0) {
+                "⏲ ${formatTime(st.sleepRemainingSec.toDouble())}"
+            } else {
+                "⏲ Сон"
+            }
+
             if (isVideo) {
                 binding.btnPlayPause.text = if (st.isPlaying) "Пауза" else "Играть"
+                binding.btnLoop.text = if (st.loopEnabled) "🔁 Повтор: ВКЛ" else "🔁 Повтор: Выкл"
                 binding.tvDur.text = formatTime(st.durationSec)
                 if (!userSeeking) {
                     binding.tvPos.text = formatTime(st.positionSec)
@@ -330,6 +395,8 @@ class MainActivity : AppCompatActivity() {
                 binding.btnPhotoNext.isEnabled = hasMulti
                 binding.btnSlideshow.isEnabled = hasMulti
                 binding.btnSlideshow.text = if (st.slideshowRunning) "Стоп слайд" else "Слайдшоу"
+                binding.btnSlideInterval.text = "⏱ ${st.slideshowIntervalSec}с"
+                binding.btnSlideShuffle.text = if (st.slideshowShuffle) "🔀 Случайно" else "🔀 По порядку"
             }
         }
 
