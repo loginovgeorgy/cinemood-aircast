@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -44,6 +45,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var userSeeking = false
+    private var userAdjustingVolume = false
 
     private val pickVideoLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -142,6 +144,36 @@ class MainActivity : AppCompatActivity() {
         binding.btnPrepareOffline.setOnClickListener {
             prepareVideoLauncher.launch(arrayOf("video/*"))
         }
+
+        binding.btnOpenDraw.setOnClickListener {
+            startActivity(Intent(this, DrawCastActivity::class.java))
+        }
+
+        binding.btnMute.setOnClickListener {
+            CastService.sendCommand(this, CastService.ACTION_TOGGLE_MUTE)
+        }
+
+        binding.seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    binding.tvVolume.text = "$progress%"
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                userAdjustingVolume = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                userAdjustingVolume = false
+                if (seekBar != null) {
+                    val v = seekBar.progress / 100f
+                    CastService.sendCommand(this@MainActivity, CastService.ACTION_SET_VOLUME) {
+                        putExtra(CastService.EXTRA_VOLUME, v)
+                    }
+                }
+            }
+        })
 
         binding.btnPickPhotos.setOnClickListener {
             pickPhotosLauncher.launch(arrayOf("image/*"))
@@ -384,6 +416,12 @@ class MainActivity : AppCompatActivity() {
             if (isVideo) {
                 binding.btnPlayPause.text = if (st.isPlaying) "Пауза" else "Играть"
                 binding.btnLoop.text = if (st.loopEnabled) "🔁 Повтор: ВКЛ" else "🔁 Повтор: Выкл"
+                binding.btnMute.text = if (st.isMuted) "🔇" else "🔊"
+                if (!userAdjustingVolume) {
+                    val volPct = if (st.isMuted) 0 else (st.volume * 100f).toInt().coerceIn(0, 100)
+                    binding.seekVolume.progress = volPct
+                    binding.tvVolume.text = "$volPct%"
+                }
                 binding.tvDur.text = formatTime(st.durationSec)
                 if (!userSeeking) {
                     binding.tvPos.text = formatTime(st.positionSec)
@@ -653,6 +691,29 @@ class MainActivity : AppCompatActivity() {
             )
         } catch (_: Exception) {
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val st = CastService.state.value
+        if (st.mode == CastMode.VIDEO && !st.isBusy && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    val next = ((if (st.isMuted) 0f else st.volume) + 0.1f).coerceIn(0f, 1f)
+                    CastService.sendCommand(this, CastService.ACTION_SET_VOLUME) {
+                        putExtra(CastService.EXTRA_VOLUME, next)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    val next = ((if (st.isMuted) 0f else st.volume) - 0.1f).coerceIn(0f, 1f)
+                    CastService.sendCommand(this, CastService.ACTION_SET_VOLUME) {
+                        putExtra(CastService.EXTRA_VOLUME, next)
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun formatTime(seconds: Double): String {

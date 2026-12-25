@@ -223,6 +223,12 @@ class AirPlayClient(
         return request("POST", path).statusCode
     }
 
+    fun setVolume(level01: Float): Int {
+        val v = level01.coerceIn(0f, 1f)
+        val path = String.format(Locale.US, "/volume?value=%.4f&volume=%.4f", v, v)
+        return request("POST", path).statusCode
+    }
+
     fun playbackInfo(): PlaybackInfo {
         val resp = request("GET", "/playback-info")
         val text = String(resp.body, Charsets.UTF_8)

@@ -77,6 +77,8 @@ data class CastState(
     val slideshowShuffle: Boolean = false,
     val loopEnabled: Boolean = false,
     val sleepRemainingSec: Int = 0,
+    val volume: Float = 1.0f,
+    val isMuted: Boolean = false,
     val autoOptimize: Boolean = true,
     val rotationDeg: Int = 0,
     val preparedVideos: List<PreparedVideo> = emptyList(),
@@ -110,7 +112,11 @@ class CastService : Service() {
         const val ACTION_DOWNLOAD_CAPTURED = "com.cinemood.aircast.ACTION_DOWNLOAD_CAPTURED"
         const val ACTION_CAST_PHOTOS = "com.cinemood.aircast.ACTION_CAST_PHOTOS"
         const val ACTION_CAST_AMBIENT = "com.cinemood.aircast.ACTION_CAST_AMBIENT"
+        const val ACTION_SEND_DOODLE_FRAME = "com.cinemood.aircast.ACTION_SEND_DOODLE_FRAME"
+        const val ACTION_CAST_DOODLE_VIDEO = "com.cinemood.aircast.ACTION_CAST_DOODLE_VIDEO"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.cinemood.aircast.ACTION_TOGGLE_PLAY_PAUSE"
+        const val ACTION_SET_VOLUME = "com.cinemood.aircast.ACTION_SET_VOLUME"
+        const val ACTION_TOGGLE_MUTE = "com.cinemood.aircast.ACTION_TOGGLE_MUTE"
         const val ACTION_TOGGLE_LOOP = "com.cinemood.aircast.ACTION_TOGGLE_LOOP"
         const val ACTION_CYCLE_SLEEP_TIMER = "com.cinemood.aircast.ACTION_CYCLE_SLEEP_TIMER"
         const val ACTION_SEEK = "com.cinemood.aircast.ACTION_SEEK"
@@ -133,12 +139,22 @@ class CastService : Service() {
         const val EXTRA_HEADER_VALUES = "extra_header_values"
         const val EXTRA_FILE_PATH = "extra_file_path"
         const val EXTRA_AMBIENT_ID = "extra_ambient_id"
+        const val EXTRA_JPEG_BYTES = "extra_jpeg_bytes"
+        const val EXTRA_VOLUME = "extra_volume"
         const val EXTRA_AUTO_OPTIMIZE = "extra_auto_optimize"
         const val EXTRA_POSITION = "extra_position"
         const val EXTRA_DELTA = "extra_delta"
 
         private val _state = MutableStateFlow(CastState())
         val state: StateFlow<CastState> = _state.asStateFlow()
+
+        @Volatile
+        private var pendingDoodleBytes: ByteArray? = null
+
+        fun sendLiveDoodleFrame(context: Context, jpegBytes: ByteArray) {
+            pendingDoodleBytes = jpegBytes
+            sendCommand(context, ACTION_SEND_DOODLE_FRAME)
+        }
 
         fun sendCommand(context: Context, action: String, extras: (Intent.() -> Unit)? = null) {
             val intent = Intent(context, CastService::class.java).apply {
@@ -154,7 +170,8 @@ class CastService : Service() {
                 ACTION_CAST_CAPTURED,
                 ACTION_DOWNLOAD_CAPTURED,
                 ACTION_CAST_PHOTOS,
-                ACTION_CAST_AMBIENT
+                ACTION_CAST_AMBIENT,
+                ACTION_CAST_DOODLE_VIDEO
             )
             if (needsForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -172,6 +189,7 @@ class CastService : Service() {
     private var slideshowJob: Job? = null
     private var clockJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var doodleJob: Job? = null
 
     private var currentPhotoUris: List<Uri> = emptyList()
     private var currentRemotePhotoBytes: ByteArray? = null
@@ -261,6 +279,21 @@ class CastService : Service() {
                     startForegroundCompat("Запуск: ${scene.label}")
                     launchTask { castAmbientScene(scene) }
                 }
+            }
+            ACTION_SEND_DOODLE_FRAME -> triggerLiveDoodleSend()
+            ACTION_CAST_DOODLE_VIDEO -> {
+                startForegroundCompat("Запуск анимации рисунка…")
+                val path = intent.getStringExtra(EXTRA_FILE_PATH).orEmpty()
+                if (path.isNotBlank()) launchTask { castDoodleAnimationFile(File(path)) }
+            }
+            ACTION_SET_VOLUME -> {
+                val vol = intent.getFloatExtra(EXTRA_VOLUME, 1.0f).coerceIn(0f, 1f)
+                scope.launch { applyVolume(vol, muted = vol <= 0.001f) }
+            }
+            ACTION_TOGGLE_MUTE -> {
+                val nextMute = !_state.value.isMuted
+                val targetVol = if (nextMute) 0f else _state.value.volume.takeIf { it > 0.05f } ?: 0.7f
+                scope.launch { applyVolume(targetVol, muted = nextMute) }
             }
             ACTION_CAST_LOCAL_VIDEO -> {
                 startForegroundCompat("Подготовка видео…")
@@ -409,6 +442,96 @@ class CastService : Service() {
                 addLog("Таймер сна сработал — выключаю трансляцию")
                 stopCasting(stopService = true)
             }
+        }
+    }
+
+    private fun triggerLiveDoodleSend() {
+        if (doodleJob?.isActive == true) return
+        doodleJob = scope.launch {
+            while (true) {
+                val bytes = pendingDoodleBytes ?: break
+                pendingDoodleBytes = null
+                try {
+                    if (airPlay == null || _state.value.mode != CastMode.PHOTO) {
+                        val cubeIp = ensureCubeReady() ?: break
+                        stopCurrentPlaybackOnly()
+                        acquireLocks()
+                        airPlay = AirPlayClient(cubeIp)
+                    }
+                    val finalBytes = if (_state.value.rotationDeg != 0) {
+                        PhotoHelper.bytesToJpeg(bytes, _state.value.rotationDeg)
+                    } else {
+                        bytes
+                    }
+                    currentRemotePhotoBytes = bytes
+                    val st = airPlay?.sendPhoto(finalBytes, "None") ?: 0
+                    if (st in 200..299) {
+                        _state.update {
+                            it.copy(
+                                isBusy = false,
+                                mode = CastMode.PHOTO,
+                                title = "🎨 Рисовашка (Live)",
+                                sourceBadge = "ХОЛСТ",
+                                photoIndex = 0,
+                                photoCount = 1,
+                                slideshowRunning = false,
+                                statusText = "Живой холст на кубике",
+                                errorText = null
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    addLog("Ошибка отправки рисунка: ${e.message}")
+                    airPlay = null
+                    break
+                }
+            }
+        }
+    }
+
+    private suspend fun castDoodleAnimationFile(file: File) {
+        if (!file.isFile) return
+        stopCurrentPlaybackOnly()
+        _state.update {
+            it.copy(
+                isBusy = true,
+                errorText = null,
+                mode = CastMode.VIDEO,
+                title = "🎨 Анимация рисунка",
+                sourceBadge = "МУЛЬТИК",
+                loopEnabled = true,
+                statusText = "Подключение к кубику…"
+            )
+        }
+        try {
+            val cubeIp = ensureCubeReady() ?: return
+            acquireLocks()
+            httpServer.start()
+            val phoneIp = CubeDiscovery.detectLocalIpForPeer(cubeIp)
+            val mediaUrl = httpServer.registerLocalFile(phoneIp, file, file.name)
+            startVideoSession(cubeIp, mediaUrl, "🎨 Анимация рисунка", "МУЛЬТИК", startPos = 0.0, resumeKey = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleError("Ошибка запуска мультика: ${e.message}", e)
+        }
+    }
+
+    private suspend fun applyVolume(vol: Float, muted: Boolean) {
+        val safeVol = vol.coerceIn(0f, 1f)
+        _state.update {
+            it.copy(
+                volume = if (!muted) safeVol else it.volume,
+                isMuted = muted
+            )
+        }
+        val client = airPlay ?: return
+        try {
+            val sendVal = if (muted) 0f else safeVol
+            client.setVolume(sendVal)
+            addLog(if (muted) "Звук: Mute (0%)" else "Звук: ${(sendVal * 100).toInt()}%")
+        } catch (e: Exception) {
+            addLog("Ошибка громкости: ${e.message}")
         }
     }
 

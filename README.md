@@ -150,9 +150,12 @@ phone or tablet **without a PC**:
   around Earth (full night/sunrise/noon/sunset cycle), Disco Ball, Snowy Alps
   window, Christmas tree, Fireworks, Moonlit lake from a tent, Starry sky,
   Aquarium, Fractals, Fireplace, and an ultra-low-power ceiling Night Clock.
-- **Projector remote controls**: Sleep timer (`15/30/45/60m`), Loop,
-  auto-Resume for long videos, `±15s` / `±1m` seek, and `0°/90°/180°/270°`
-  rotation.
+- **Projector remote controls**: Volume slider & Mute (plus phone hardware
+  volume keys), Sleep timer (`15/30/45/60m`), Loop, auto-Resume for long
+  videos, `±15s` / `±1m` seek, and `0°/90°/180°/270°` rotation.
+- **Interactive Drawing / Doodle board (`DrawCastActivity`)**: 16:9 neon or
+  whiteboard canvas that projects live onto the wall via `PUT /photo` as you
+  draw, plus one-tap stroke-by-stroke cartoon video replay!
 - **Smart discovery**: SSDP + mDNS + fast unicast TCP/7000 subnet scan across
   Wi-Fi and Hotspot interfaces (works across 5 GHz ↔ 2.4 GHz routers and
   Hotspot + 4G/5G).
