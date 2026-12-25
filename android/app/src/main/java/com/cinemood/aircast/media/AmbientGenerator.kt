@@ -70,7 +70,13 @@ object AmbientGenerator {
         onLog: (String) -> Unit
     ): File = withContext(Dispatchers.Default) {
         val normRot = ((rotationClockwiseDeg % 360) + 360) % 360
-        val dir = File(context.cacheDir, "aircast_ambient_v1").apply { mkdirs() }
+        // Clean up legacy v1 video-only cache without silent AAC audio
+        try {
+            val oldDir = File(context.cacheDir, "aircast_ambient_v1")
+            if (oldDir.exists()) oldDir.deleteRecursively()
+        } catch (_: Exception) {
+        }
+        val dir = File(context.cacheDir, "aircast_ambient_v2").apply { mkdirs() }
         val outFile = File(dir, "scene_${scene.id}_r$normRot.mp4")
         if (outFile.isFile && outFile.length() > 64 * 1024) {
             onLog("Используется кэш сцены «${scene.label}»")
@@ -81,7 +87,8 @@ object AmbientGenerator {
         val tmpFile = File(dir, "scene_${scene.id}_r$normRot.tmp.mp4")
         if (tmpFile.exists()) tmpFile.delete()
 
-        onLog("Генерация сцены «${scene.label}» (768x432 H.264)…")
+        onLog("Генерация сцены «${scene.label}» (768x432 H.264 + AAC)…")
+        val silentAudio = SilentAudioHelper.encodeSilentAac(scene.durationSec)
         val swapDims = (normRot == 90 || normRot == 270)
         val encW = if (swapDims) HEIGHT else WIDTH
         val encH = if (swapDims) WIDTH else HEIGHT
@@ -97,6 +104,7 @@ object AmbientGenerator {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
+        var audioTrackIndex = -1
         var encodedFrames = 0L
         val frameDurationUs = 1_000_000L / FPS
         val bufferInfo = MediaCodec.BufferInfo()
@@ -114,8 +122,14 @@ object AmbientGenerator {
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             trackIndex = muxer!!.addTrack(encoder.outputFormat)
+                            if (silentAudio != null) {
+                                audioTrackIndex = muxer!!.addTrack(silentAudio.format)
+                            }
                             muxer!!.start()
                             muxerStarted = true
+                            if (silentAudio != null && audioTrackIndex >= 0) {
+                                SilentAudioHelper.writePacketsToMuxer(muxer!!, audioTrackIndex, silentAudio)
+                            }
                         }
                     }
                     idx >= 0 -> {

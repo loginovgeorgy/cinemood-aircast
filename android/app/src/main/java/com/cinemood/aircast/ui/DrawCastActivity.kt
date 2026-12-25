@@ -23,8 +23,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.cinemood.aircast.databinding.ActivityDrawBinding
+import com.cinemood.aircast.media.SilentAudioHelper
 import com.cinemood.aircast.service.CastService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -44,7 +47,7 @@ class DrawCastActivity : AppCompatActivity() {
     private lateinit var doodleView: DoodleCanvasView
 
     private var liveEnabled = true
-    private var lastLiveSendMs = 0L
+    private var debounceSendJob: Job? = null
 
     private val paletteColors = intArrayOf(
         Color.rgb(255, 255, 255), // White
@@ -64,10 +67,13 @@ class DrawCastActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         doodleView = DoodleCanvasView(this) { isStrokeFinished ->
-            if (liveEnabled) {
-                val now = System.currentTimeMillis()
-                if (isStrokeFinished || now - lastLiveSendMs > 420L) {
-                    lastLiveSendMs = now
+            if (!liveEnabled) return@DoodleCanvasView
+            // Cancel pending update while actively drawing so the cube NEVER blinks mid-stroke;
+            // send smoothly once after a short 900ms pause when the finger lifts!
+            debounceSendJob?.cancel()
+            if (isStrokeFinished) {
+                debounceSendJob = lifecycleScope.launch {
+                    delay(900L)
                     sendSnapshotToCube()
                 }
             }
@@ -139,8 +145,13 @@ class DrawCastActivity : AppCompatActivity() {
 
         binding.btnDrawLive.setOnClickListener {
             liveEnabled = !liveEnabled
-            binding.btnDrawLive.text = if (liveEnabled) "⚡ Live: ВКЛ" else "⚡ Live: Выкл"
+            binding.btnDrawLive.text = if (liveEnabled) "⚡ Авто" else "⚡ Ручной"
             if (liveEnabled) sendSnapshotToCube()
+        }
+
+        binding.btnDrawSendNow.setOnClickListener {
+            debounceSendJob?.cancel()
+            sendSnapshotToCube()
         }
 
         binding.btnDrawUndo.setOnClickListener {
@@ -250,9 +261,11 @@ class DrawCastActivity : AppCompatActivity() {
         }
 
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val silentAudio = SilentAudioHelper.encodeSilentAac(totalFrames / fps)
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
+        var audioTrackIndex = -1
         var encodedFrames = 0L
         val frameDurationUs = 1_000_000L / fps
         val bufferInfo = MediaCodec.BufferInfo()
@@ -266,8 +279,14 @@ class DrawCastActivity : AppCompatActivity() {
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             trackIndex = muxer!!.addTrack(encoder.outputFormat)
+                            if (silentAudio != null) {
+                                audioTrackIndex = muxer!!.addTrack(silentAudio.format)
+                            }
                             muxer!!.start()
                             muxerStarted = true
+                            if (silentAudio != null && audioTrackIndex >= 0) {
+                                SilentAudioHelper.writePacketsToMuxer(muxer!!, audioTrackIndex, silentAudio)
+                            }
                         }
                     }
                     idx >= 0 -> {

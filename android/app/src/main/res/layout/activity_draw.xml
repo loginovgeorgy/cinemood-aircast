@@ -36,9 +36,20 @@
             android:layout_height="36dp"
             android:layout_marginStart="4dp"
             android:minWidth="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="⚡ Live: ВКЛ"
+            android:paddingHorizontal="8dp"
+            android:text="⚡ Авто"
             android:textSize="11sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDrawSendNow"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="9dp"
+            android:text="📤"
+            android:textSize="13sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnDrawUndo"
@@ -86,7 +97,7 @@
         android:background="@color/surface_elevated"
         android:gravity="center"
         android:paddingVertical="4dp"
-        android:text="Рисуйте пальцем — сразу появится на стене кубика!"
+        android:text="Рисуйте — кадр плавно обновится на кубике после паузы (или жмите 📤 / ▶ Мультик)"
         android:textColor="@color/text_secondary"
         android:textSize="11sp" />
 

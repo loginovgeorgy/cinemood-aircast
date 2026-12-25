@@ -186,6 +186,7 @@ class CastService : Service() {
     private var airPlay: AirPlayClient? = null
     private var activeTaskJob: Job? = null
     private var pollJob: Job? = null
+    private var photoKeepAliveJob: Job? = null
     private var slideshowJob: Job? = null
     private var clockJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -464,8 +465,9 @@ class CastService : Service() {
                         bytes
                     }
                     currentRemotePhotoBytes = bytes
-                    val st = airPlay?.sendPhoto(finalBytes, "None") ?: 0
+                    val st = airPlay?.sendPhoto(finalBytes, "Dissolve") ?: 0
                     if (st in 200..299) {
+                        startPhotoKeepAlive()
                         _state.update {
                             it.copy(
                                 isBusy = false,
@@ -1330,6 +1332,7 @@ class CastService : Service() {
             )
         }
         updateNotification(label)
+        startPhotoKeepAlive()
     }
 
     private suspend fun stepPhoto(delta: Int) {
@@ -1405,8 +1408,23 @@ class CastService : Service() {
         }
     }
 
+    private fun startPhotoKeepAlive() {
+        if (photoKeepAliveJob?.isActive == true) return
+        photoKeepAliveJob = scope.launch {
+            while (isActive && _state.value.mode == CastMode.PHOTO) {
+                delay(25_000L)
+                if (_state.value.mode != CastMode.PHOTO) break
+                try {
+                    airPlay?.request("GET", "/server-info")
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
     private fun stopCurrentPlaybackOnly(sendStop: Boolean = true) {
         pollJob?.cancel()
+        photoKeepAliveJob?.cancel()
         slideshowJob?.cancel()
         clockJob?.cancel()
         currentPhotoUris = emptyList()
