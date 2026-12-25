@@ -247,6 +247,7 @@ class MainActivity : AppCompatActivity() {
 
         val ambientMap = mapOf(
             binding.btnAmbJet to AmbientScene.JET_FLIGHT,
+            binding.btnAmbDisco to AmbientScene.DISCO_BALL,
             binding.btnAmbAlps to AmbientScene.ALPS_WINDOW,
             binding.btnAmbXmas to AmbientScene.CHRISTMAS,
             binding.btnAmbFireworks to AmbientScene.FIREWORKS,

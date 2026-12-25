@@ -31,6 +31,7 @@ import kotlin.math.sin
 
 enum class AmbientScene(val id: String, val label: String, val isClock: Boolean = false, val durationSec: Int = 16) {
     JET_FLIGHT("jet", "✈ Истребитель", durationSec = 24),
+    DISCO_BALL("disco", "🪩 Диско-шар"),
     ALPS_WINDOW("alps", "🏔 Альпы"),
     CHRISTMAS("xmas", "🎄 Рождество"),
     FIREWORKS("fireworks", "🎆 Салют"),
@@ -278,6 +279,7 @@ object AmbientGenerator {
 
     private fun createRenderer(scene: AmbientScene, w: Float, h: Float): SceneRenderer = when (scene) {
         AmbientScene.JET_FLIGHT -> JetFlightRenderer(w, h)
+        AmbientScene.DISCO_BALL -> DiscoBallRenderer(w, h)
         AmbientScene.ALPS_WINDOW -> AlpsWindowRenderer(w, h)
         AmbientScene.CHRISTMAS -> ChristmasRenderer(w, h)
         AmbientScene.FIREWORKS -> FireworksRenderer(w, h)
@@ -1348,6 +1350,170 @@ object AmbientGenerator {
             c.drawCircle(114f, 31f, 3.2f, p)
 
             c.restore()
+        }
+    }
+
+    // 10. Spinning Mirror Disco Ball with Sweeping Spotlights & Wall/Ceiling Reflections
+    private class DiscoBallRenderer(private val w: Float, private val h: Float) : SceneRenderer {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rng = Random(1979)
+
+        private val discoColors = intArrayOf(
+            Color.rgb(255, 56, 175),  // hot pink
+            Color.rgb(55, 225, 255),  // electric cyan
+            Color.rgb(255, 215, 65),  // gold
+            Color.rgb(165, 85, 255),  // violet
+            Color.rgb(75, 255, 155),  // neon mint
+            Color.rgb(255, 105, 55)   // tangerine
+        )
+
+        private data class Spot(
+            val rowY: Float,
+            val phase: Float,
+            val speed: Int,
+            val size: Float,
+            val color: Int,
+            val twinkleFreq: Int
+        )
+
+        private val spots = List(96) {
+            Spot(
+                rowY = rng.nextFloat() * h,
+                phase = rng.nextFloat(),
+                speed = 1 + (it % 2),
+                size = 5.5f + rng.nextFloat() * 11f,
+                color = discoColors[it % discoColors.size],
+                twinkleFreq = 2 + (it % 4)
+            )
+        }
+
+        override fun draw(c: Canvas, t: Float) {
+            // Deep club dark backdrop
+            c.drawColor(Color.rgb(5, 3, 12))
+
+            val cx = w * 0.5f
+            val cy = h * 0.44f
+            val ballR = 86f
+            val spin = t * TWO_PI * 2f // 2 full rotations per 16s loop
+
+            // 1. Sweeping volumetric colored spotlight cones across the room
+            for (b in 0 until 6) {
+                val ang = spin * (if (b % 2 == 0) 0.5f else -0.5f) + b * (TWO_PI / 6f)
+                val col = discoColors[b % discoColors.size]
+                val reach = w * 0.72f
+                val halfSpread = 0.14f
+                val beam = Path().apply {
+                    moveTo(cx, cy)
+                    lineTo(cx + cos(ang - halfSpread) * reach, cy + sin(ang - halfSpread) * reach)
+                    lineTo(cx + cos(ang + halfSpread) * reach, cy + sin(ang + halfSpread) * reach)
+                    close()
+                }
+                p.shader = RadialGradient(
+                    cx, cy, reach,
+                    Color.argb(65, Color.red(col), Color.green(col), Color.blue(col)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawPath(beam, p)
+            }
+            p.shader = null
+
+            // 2. Orbiting mirror-ball light reflections sweeping across wall/ceiling
+            val span = w + 80f
+            for (s in spots) {
+                val sx = ((s.phase + t * s.speed) % 1f) * span - 40f
+                val sy = s.rowY + sin(t * TWO_PI * 2f + s.phase * TWO_PI) * 14f
+                // Skip spots hidden right behind the ball
+                val dx = sx - cx
+                val dy = sy - cy
+                if (dx * dx + dy * dy < (ballR + 10f) * (ballR + 10f)) continue
+
+                val shimmer = 0.45f + 0.55f * (0.5f + 0.5f * sin(t * TWO_PI * s.twinkleFreq + s.phase * 12f))
+                val glowR = s.size * 2.1f
+                p.shader = RadialGradient(
+                    sx, sy, glowR,
+                    Color.argb((shimmer * 145).toInt(), Color.red(s.color), Color.green(s.color), Color.blue(s.color)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawCircle(sx, sy, glowR, p)
+                p.shader = null
+
+                // Crisp angled mirror reflection tile
+                c.save()
+                c.translate(sx, sy)
+                c.rotate(18f * sin(s.phase * TWO_PI))
+                p.color = Color.argb((shimmer * 245).toInt(), Color.red(s.color), Color.green(s.color), Color.blue(s.color))
+                val hs = s.size * 0.52f
+                c.drawRoundRect(-hs, -hs * 0.78f, hs, hs * 0.78f, 2f, 2f, p)
+                p.color = Color.argb((shimmer * 230).toInt(), 255, 255, 255)
+                c.drawCircle(0f, 0f, hs * 0.42f, p)
+                c.restore()
+            }
+
+            // 3. Hanging silver rod from top
+            p.color = Color.rgb(170, 180, 198)
+            p.strokeWidth = 4f
+            c.drawLine(cx, 0f, cx, cy - ballR, p)
+
+            // 4. Outer halo around disco ball
+            val haloCol = discoColors[((t * 12f).toInt()) % discoColors.size]
+            p.shader = RadialGradient(
+                cx, cy, ballR * 1.65f,
+                Color.argb(105, Color.red(haloCol), Color.green(haloCol), Color.blue(haloCol)),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            c.drawCircle(cx, cy, ballR * 1.65f, p)
+            p.shader = null
+
+            // 5. 3D Mirror Ball sphere base
+            p.color = Color.rgb(26, 28, 38)
+            c.drawCircle(cx, cy, ballR, p)
+
+            // 3D latitude/longitude spinning mirror facets
+            val latSteps = 11
+            val lonSteps = 22
+            for (latIdx in 0 until latSteps) {
+                val v0 = -0.88f + (latIdx.toFloat() / latSteps) * 1.76f
+                val v1 = -0.88f + ((latIdx + 1).toFloat() / latSteps) * 1.76f
+                val latMid = (v0 + v1) * 0.5f * (PI.toFloat() * 0.5f)
+                val ringR = cos(latMid) * ballR
+                val yTop = cy + sin(v0 * PI.toFloat() * 0.5f) * ballR
+                val yBot = cy + sin(v1 * PI.toFloat() * 0.5f) * ballR
+
+                for (lonIdx in 0 until lonSteps) {
+                    val lon0 = (lonIdx.toFloat() / lonSteps) * TWO_PI + spin
+                    val lon1 = ((lonIdx + 1).toFloat() / lonSteps) * TWO_PI + spin
+                    val lonMid = (lon0 + lon1) * 0.5f
+                    val zDepth = cos(lonMid) // > 0 means front-facing hemisphere!
+                    if (zDepth <= 0.05f) continue
+
+                    val x0 = cx + sin(lon0) * ringR
+                    val x1 = cx + sin(lon1) * ringR
+                    val left = minOf(x0, x1) + 0.7f
+                    val right = maxOf(x0, x1) - 0.7f
+                    if (right <= left) continue
+
+                    val tileColor = discoColors[(latIdx * 5 + lonIdx * 3) % discoColors.size]
+                    val spec = (0.5f + 0.5f * sin(lonMid * 3f + latIdx * 1.7f + spin * 2f)).pow(3f)
+                    val shade = (0.28f + 0.72f * zDepth)
+
+                    val r = (Color.red(tileColor) * shade * 0.65f + 255f * spec * 0.75f).toInt().coerceIn(0, 255)
+                    val g = (Color.green(tileColor) * shade * 0.65f + 255f * spec * 0.75f).toInt().coerceIn(0, 255)
+                    val b = (Color.blue(tileColor) * shade * 0.65f + 255f * spec * 0.75f).toInt().coerceIn(0, 255)
+                    p.color = Color.rgb(r, g, b)
+                    c.drawRect(left, yTop + 0.7f, right, yBot - 0.7f, p)
+
+                    // Bright star-glint on peak specular facets
+                    if (spec > 0.78f && zDepth > 0.45f) {
+                        val gx = (left + right) * 0.5f
+                        val gy = (yTop + yBot) * 0.5f
+                        p.color = Color.argb(235, 255, 255, 255)
+                        p.strokeWidth = 2.0f
+                        c.drawLine(gx - 12f, gy, gx + 12f, gy, p)
+                        c.drawLine(gx, gy - 12f, gx, gy + 12f, p)
+                        c.drawCircle(gx, gy, 3.2f, p)
+                    }
+                }
+            }
         }
     }
 }
