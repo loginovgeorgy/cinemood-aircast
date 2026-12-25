@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+
+# Never commit media or scratch test data
+_air/
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.m4v
+*.webm
+*.mp3
+*.flac
+*.jpg
+*.jpeg
+*.png
+
+# OS cruft
+Thumbs.db
+.DS_Store

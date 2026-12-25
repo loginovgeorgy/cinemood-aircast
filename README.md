@@ -1,0 +1,100 @@
+# aircast — stream your own video to a CINEMOOD cube over Wi-Fi
+
+Play local video files on a **CINEMOOD Storyteller** projector from your PC,
+wirelessly, **with no app installed on the cube and no jailbreak**.
+
+The cube's maker has abandoned the product and its content servers are dead, so
+this revives the one thing it still does well: it ships the **AirReceiver** app,
+which exposes a legacy **AirPlay-video** endpoint. `aircast` drives that endpoint
+directly from your computer.
+
+> Tested on a CINEMOOD Storyteller (model **CNMD0016**, device **C1**, Allwinner
+> A33, Android 6.0.1). It should work with any sink that speaks legacy
+> AirPlay-video (AirReceiver, older Apple TV, etc.).
+
+## How it works
+
+AirPlay-video is **pull-based**: the sink downloads the media itself from a URL
+you hand it. `aircast`:
+
+1. serves the folder of your video over HTTP **with Range (206) support** — a
+   plain static server makes the cube drop the stream after a second;
+2. sends the cube `POST /play` then `POST /rate=1` using one AirPlay session id;
+3. **holds the control connection open and polls `/playback-info` every second**
+   so the session stays alive. Without this keep-alive the cube plays for ~1–2 s
+   and stops (the classic "a second of picture, then black" symptom).
+
+It also explains the common confusion: the cube *also* advertises a **fake
+Chromecast** (DIAL on ports 8008/8009 with stubbed control URLs), which is why
+phone apps like VLC "find" it, connect, and then show a frozen black screen —
+there is no real Cast receiver behind it. AirPlay-video (port 7000) is the path
+that actually works.
+
+## Requirements
+
+- **Python 3.8+** (no third-party packages).
+- Windows: one-time firewall rule (see below). macOS/Linux usually need nothing.
+- Optional: **ffmpeg**, only to re-encode heavy/incompatible files
+  (`winget install Gyan.FFmpeg`).
+
+## Quick start (Windows)
+
+```powershell
+# 1) one time, in an ELEVATED PowerShell — allow the cube to reach the server
+./setup.ps1
+
+# 2) make sure the cube is awake (see "Waking the receiver" below), then:
+./cast.ps1 "C:\Users\me\Videos\movie.mp4"
+```
+
+Or call Python directly (any OS):
+
+```sh
+python aircast.py "/path/to/movie.mp4"
+python aircast.py movie.mp4 --cube 192.168.1.183 --port 8900
+```
+
+`aircast` auto-detects your PC's LAN IP and auto-discovers the cube by SSDP; pass
+`--cube <ip>` to skip discovery. Press **Ctrl-C** to stop.
+
+## Heavy or incompatible files
+
+The A33 is weak and the display is 480p. Ordinary **H.264 (Main) + AAC** MP4s
+play as-is. **H.265/HEVC, 10-bit, very high profiles, or high bitrates** will not
+play — transcode first:
+
+```powershell
+./prepare.ps1 "C:\in\big_movie.mkv"
+# -> big_movie_cube.mp4  (H.264 Main, <=480p, faststart, AAC)
+```
+
+## Waking the receiver
+
+The cube's AirReceiver may only listen while it is awake/active. If `aircast`
+reports *"cube not found"* or *"no open AirPlay port"*, wake it: on the cube make
+sure it is on and, if needed, start a screen-cast to it from a phone/tablet once,
+then re-run `aircast`. (Confirming whether it stays awake on its own is a TODO.)
+
+## Status / TODO
+
+- [x] Cast a local H.264/AAC video, full length, stable.
+- [x] Auto-detect PC IP and auto-discover the cube.
+- [ ] Verify long (1.5–2 h) films and seeking over a full session.
+- [ ] `prepare.ps1` presets validated against more source formats.
+- [ ] Photo (`/photo`) and audio streaming — AirReceiver uses separate
+      protocols; not implemented yet.
+- [ ] Copying files into the cube's own storage ("Мои истории") over MTP —
+      separate from casting; untested.
+
+## Files
+
+| file             | purpose                                                        |
+|------------------|----------------------------------------------------------------|
+| `aircast.py`     | the tool: Range HTTP server + AirPlay controller               |
+| `cast.ps1`       | thin Windows wrapper (`./cast.ps1 movie.mp4`)                  |
+| `setup.ps1`      | one-time inbound firewall rule (run as admin)                  |
+| `prepare.ps1`    | transcode a heavy file to a cube-friendly MP4 (needs ffmpeg)   |
+
+## License
+
+MIT — do what you like. No warranty; this talks to abandoned hardware.
