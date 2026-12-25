@@ -149,6 +149,30 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, DrawCastActivity::class.java))
         }
 
+        binding.btnGameCroc.setOnClickListener {
+            startActivity(
+                Intent(this, DrawCastActivity::class.java).apply {
+                    putExtra(DrawCastActivity.EXTRA_CROCODILE_MODE, true)
+                }
+            )
+        }
+
+        binding.btnGameC4.setOnClickListener {
+            startActivity(
+                Intent(this, GamesActivity::class.java).apply {
+                    putExtra(GamesActivity.EXTRA_INITIAL_GAME, GamesActivity.GAME_CONNECT4)
+                }
+            )
+        }
+
+        binding.btnGameWord.setOnClickListener {
+            startActivity(
+                Intent(this, GamesActivity::class.java).apply {
+                    putExtra(GamesActivity.EXTRA_INITIAL_GAME, GamesActivity.GAME_WORD)
+                }
+            )
+        }
+
         binding.btnMute.setOnClickListener {
             CastService.sendCommand(this, CastService.ACTION_TOGGLE_MUTE)
         }

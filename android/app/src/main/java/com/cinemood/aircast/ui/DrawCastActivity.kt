@@ -49,6 +49,39 @@ class DrawCastActivity : AppCompatActivity() {
     private var liveEnabled = true
     private var debounceSendJob: Job? = null
 
+    // Crocodile / Pictionary mode state (secret word stays ONLY on phone screen!)
+    private var crocodileMode = false
+    private var crocDiff = 1 // 0=Kids, 1=Normal, 2=Hard
+    private var crocWord = ""
+    private var crocScoreA = 0
+    private var crocScoreB = 0
+    private var crocTurnA = true
+    private var crocSecondsLeft = 60
+    private var crocTimerJob: Job? = null
+
+    private val kidsWords = listOf(
+        "Кот", "Собака", "Слон", "Жираф", "Пингвин", "Бабочка", "Рыбка", "Черепаха",
+        "Солнце", "Ракета", "Машина", "Самолёт", "Корабль", "Поезд", "Велосипед",
+        "Дом", "Ёлка", "Снеговик", "Зонтик", "Торт", "Пицца", "Мороженое", "Яблоко",
+        "Арбуз", "Банан", "Гриб", "Цветок", "Радуга", "Звезда", "Луна", "Замок",
+        "Робот", "Динозавр", "Дракон", "Пчела", "Паук", "Лягушка", "Сова", "Кит", "Осьминог"
+    )
+    private val normalWords = listOf(
+        "Космонавт", "Подводная лодка", "Маяк", "Вулкан", "Водопад", "Компас", "Телескоп",
+        "Гитара", "Пианино", "Барабан", "Скейтборд", "Парашют", "Воздушный шар", "Палатка",
+        "Костёр", "Рыбалка", "Сноуборд", "Шахматы", "Фотоаппарат", "Проектор", "Наушники",
+        "Будильник", "Микроскоп", "Светофор", "Мост", "Небоскрёб", "Пирамида", "Кактус",
+        "Пальма", "Айсберг", "Торнадо", "Молния", "Фейерверк", "Скрипка", "Рюкзак",
+        "Чемодан", "Ключ", "Замок", "Корона", "Пират", "Ниндзя", "Фокусник", "Пожарный"
+    )
+    private val hardWords = listOf(
+        "Гравитация", "Машина времени", "Телепортация", "Эволюция", "Горизонт", "Эхо",
+        "Бессонница", "Ностальгия", "Иллюзия", "Лабиринт", "Зеркало", "Тень", "Мираж",
+        "Северное сияние", "Чёрная дыра", "Искусственный интеллект", "Wi-Fi", "Синхронизация",
+        "Пароль", "Очередь", "Пробка на дороге", "Отпуск", "Понедельник", "Бумеранг",
+        "Эффект домино", "Прятки", "Караоке", "Детектив", "Сюрприз", "Компромисс"
+    )
+
     private val paletteColors = intArrayOf(
         Color.rgb(255, 255, 255), // White
         Color.rgb(255, 70, 95),   // Neon Red
@@ -88,6 +121,108 @@ class DrawCastActivity : AppCompatActivity() {
 
         setupPalette()
         setupControls()
+
+        crocodileMode = intent.getBooleanExtra(EXTRA_CROCODILE_MODE, false)
+        if (crocodileMode) {
+            setupCrocodileMode()
+        }
+    }
+
+    private fun setupCrocodileMode() {
+        binding.barCrocodile.visibility = View.VISIBLE
+        binding.tvDrawStatus.text = "🐊 Рисуйте загаданное слово — оно видно ТОЛЬКО на телефоне!"
+        binding.btnCrocDiff.setOnClickListener {
+            crocDiff = (crocDiff + 1) % 3
+            binding.btnCrocDiff.text = when (crocDiff) {
+                0 -> "Детские"
+                1 -> "Обычн."
+                else -> "Сложные"
+            }
+            nextCrocodileRound(keepTurn = true)
+        }
+        binding.btnCrocSkip.setOnClickListener {
+            crocTurnA = !crocTurnA
+            nextCrocodileRound(keepTurn = true)
+        }
+        binding.btnCrocGuessed.setOnClickListener {
+            if (crocTurnA) crocScoreA++ else crocScoreB++
+            val revealed = crocWord
+            val team = if (crocTurnA) "Команда A" else "Команда B"
+            crocTurnA = !crocTurnA
+            sendCrocodileBanner("🎉 УГАДАЛИ! ($team +1)", revealed)
+            lifecycleScope.launch {
+                delay(2400L)
+                nextCrocodileRound(keepTurn = true)
+            }
+        }
+        nextCrocodileRound(keepTurn = true)
+    }
+
+    private fun nextCrocodileRound(keepTurn: Boolean) {
+        if (!keepTurn) crocTurnA = !crocTurnA
+        val pool = when (crocDiff) {
+            0 -> kidsWords
+            1 -> normalWords
+            else -> hardWords
+        }
+        crocWord = pool.random()
+        crocSecondsLeft = 60
+        doodleView.clearAll()
+        updateCrocodileUi()
+        sendSnapshotToCube()
+
+        crocTimerJob?.cancel()
+        crocTimerJob = lifecycleScope.launch {
+            while (crocSecondsLeft > 0) {
+                delay(1000L)
+                crocSecondsLeft--
+                updateCrocodileUi()
+            }
+            val revealed = crocWord
+            sendCrocodileBanner("⏰ ВРЕМЯ ВЫШЛО!", "Было слово: $revealed")
+            delay(2500L)
+            crocTurnA = !crocTurnA
+            nextCrocodileRound(keepTurn = true)
+        }
+    }
+
+    private fun updateCrocodileUi() {
+        val turn = if (crocTurnA) "Ход A" else "Ход B"
+        binding.tvCrocWord.text = "🐊 $crocWord"
+        binding.tvCrocTimer.text = "⏱ ${crocSecondsLeft}с"
+        binding.tvCrocScore.text = "Счёт: A $crocScoreA : $crocScoreB B ($turn)"
+    }
+
+    private fun sendCrocodileBanner(headline: String, subtitle: String) {
+        lifecycleScope.launch(Dispatchers.Default) {
+            val bmp = Bitmap.createBitmap(854, 480, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(Color.rgb(16, 12, 32))
+            val p1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(61, 213, 152)
+                textSize = 54f
+                textAlign = Paint.Align.CENTER
+                isFakeBoldText = true
+            }
+            val p2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(255, 224, 102)
+                textSize = 64f
+                textAlign = Paint.Align.CENTER
+                isFakeBoldText = true
+            }
+            val p3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(180, 190, 215)
+                textSize = 32f
+                textAlign = Paint.Align.CENTER
+            }
+            c.drawText(headline, 427f, 175f, p1)
+            c.drawText(subtitle, 427f, 275f, p2)
+            c.drawText("Счёт: Команда A  $crocScoreA : $crocScoreB  Команда B", 427f, 375f, p3)
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+            bmp.recycle()
+            CastService.sendLiveDoodleFrame(this@DrawCastActivity, baos.toByteArray())
+        }
     }
 
     private fun setupPalette() {
@@ -216,10 +351,26 @@ class DrawCastActivity : AppCompatActivity() {
     private fun sendSnapshotToCube() {
         val snapshot = doodleView.copyStrokes()
         val darkBg = doodleView.darkBackground
+        val hudLine = if (crocodileMode) {
+            val turn = if (crocTurnA) "A" else "B"
+            "🐊 КРОКОДИЛ   |   A $crocScoreA : $crocScoreB B   |   Ход: $turn"
+        } else null
+
         lifecycleScope.launch(Dispatchers.Default) {
             val bmp = Bitmap.createBitmap(854, 480, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             drawDoodleToCanvas(canvas, 854f, 480f, snapshot, darkBg, maxPointsToDraw = Int.MAX_VALUE)
+            if (hudLine != null) {
+                val barP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 12, 14, 24) }
+                canvas.drawRect(0f, 0f, 854f, 38f, barP)
+                val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(220, 230, 255)
+                    textSize = 22f
+                    textAlign = Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                canvas.drawText(hudLine, 427f, 27f, txtP)
+            }
             val baos = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.JPEG, 84, baos)
             bmp.recycle()
@@ -348,6 +499,8 @@ class DrawCastActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_CROCODILE_MODE = "extra_crocodile_mode"
+
         fun drawDoodleToCanvas(
             c: Canvas,
             w: Float,

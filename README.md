@@ -156,6 +156,11 @@ phone or tablet **without a PC**:
 - **Interactive Drawing / Doodle board (`DrawCastActivity`)**: 16:9 neon or
   whiteboard canvas that projects live onto the wall via `PUT /photo` as you
   draw, plus one-tap stroke-by-stroke cartoon video replay!
+- **Wall Party Games (`DrawCastActivity` & `GamesActivity`)**: **Crocodile /
+  Pictionary** (secret word on phone only, 60s timer, 2-team scoreboard, 110+
+  Russian words across 3 difficulty levels), **Connect Four** (7×6 board for 2
+  players or vs smart AI), and **Word Guess / Hangman** (45+ categorized words
+  or custom secret word, Russian keyboard, live wall board).
 - **Smart discovery**: SSDP + mDNS + fast unicast TCP/7000 subnet scan across
   Wi-Fi and Hotspot interfaces (works across 5 GHz ↔ 2.4 GHz routers and
   Hotspot + 4G/5G).
