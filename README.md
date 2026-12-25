@@ -57,6 +57,23 @@ python aircast.py movie.mp4 --cube 192.168.1.183 --port 8900
 `aircast` auto-detects your PC's LAN IP and auto-discovers the cube by SSDP; pass
 `--cube <ip>` to skip discovery. Press **Ctrl-C** to stop.
 
+### Quick launch (right-click / drag-drop)
+
+So you don't have to open a terminal each time, run this **once** in a normal
+PowerShell:
+
+```powershell
+./install-shortcuts.ps1
+```
+
+It adds two entries to your **Send To** menu and your **Desktop**:
+
+- **Cast to CINEMOOD** — stream the video (PC stays on)
+- **Save to CINEMOOD** — copy the video into the cube's memory (watch later, no PC)
+
+Then just **right-click any video → Send to → Cast/Save to CINEMOOD**, or **drag
+video files onto the Desktop icons**. (`./install-shortcuts.ps1 -Remove` undoes it.)
+
 ## Bonus: copy into the cube's memory (watch with no PC)
 
 The cube also plays files from its **own internal memory** (~12 GB), shown under
