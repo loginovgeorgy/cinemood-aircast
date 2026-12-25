@@ -146,10 +146,10 @@ phone or tablet **without a PC**:
   and 1280px scaling), configurable interval (`3/5/10/30s`), shuffle, and
   multi-photo Share from Google Photos.
 - **Built-in offline Ambient & Nightlight scenes** (procedurally encoded on
-  device at `768×432` H.264 & cached): Fighter Jet around Earth (full
-  night/sunrise/noon/sunset cycle), Disco Ball, Snowy Alps window, Christmas
-  tree, Fireworks, Moonlit lake from a tent, Starry sky, Aquarium, Fractals,
-  Fireplace, and an ultra-low-power ceiling Night Clock.
+  device at `768×432` H.264 & cached): Synthwave Flying DeLorean, Fighter Jet
+  around Earth (full night/sunrise/noon/sunset cycle), Disco Ball, Snowy Alps
+  window, Christmas tree, Fireworks, Moonlit lake from a tent, Starry sky,
+  Aquarium, Fractals, Fireplace, and an ultra-low-power ceiling Night Clock.
 - **Projector remote controls**: Sleep timer (`15/30/45/60m`), Loop,
   auto-Resume for long videos, `±15s` / `±1m` seek, and `0°/90°/180°/270°`
   rotation.

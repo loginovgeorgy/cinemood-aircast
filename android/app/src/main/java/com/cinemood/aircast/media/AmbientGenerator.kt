@@ -30,6 +30,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 enum class AmbientScene(val id: String, val label: String, val isClock: Boolean = false, val durationSec: Int = 16) {
+    DELOREAN("delorean", "🏎 DeLorean"),
     JET_FLIGHT("jet", "✈ Истребитель", durationSec = 24),
     DISCO_BALL("disco", "🪩 Диско-шар"),
     ALPS_WINDOW("alps", "🏔 Альпы"),
@@ -278,6 +279,7 @@ object AmbientGenerator {
     }
 
     private fun createRenderer(scene: AmbientScene, w: Float, h: Float): SceneRenderer = when (scene) {
+        AmbientScene.DELOREAN -> DeloreanSynthwaveRenderer(w, h)
         AmbientScene.JET_FLIGHT -> JetFlightRenderer(w, h)
         AmbientScene.DISCO_BALL -> DiscoBallRenderer(w, h)
         AmbientScene.ALPS_WINDOW -> AlpsWindowRenderer(w, h)
@@ -1514,6 +1516,300 @@ object AmbientGenerator {
                     }
                 }
             }
+        }
+    }
+
+    // 11. Flying DMC-12 DeLorean over 80s Synthwave / Outrun Neon Grid
+    private class DeloreanSynthwaveRenderer(private val w: Float, private val h: Float) : SceneRenderer {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rng = Random(1985)
+        private val starX = FloatArray(85) { rng.nextFloat() * w }
+        private val starY = FloatArray(85) { rng.nextFloat() * h * 0.46f }
+        private val starR = FloatArray(85) { 0.8f + rng.nextFloat() * 1.4f }
+
+        private val skyShader = LinearGradient(
+            0f, 0f, 0f, h * 0.54f,
+            intArrayOf(Color.rgb(8, 4, 28), Color.rgb(42, 10, 74), Color.rgb(168, 24, 112), Color.rgb(255, 72, 128)),
+            floatArrayOf(0f, 0.42f, 0.80f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        private val mountainPts = floatArrayOf(
+            0f, 0.52f,
+            0.09f, 0.38f,
+            0.18f, 0.48f,
+            0.28f, 0.34f,
+            0.39f, 0.49f,
+            0.50f, 0.46f,
+            0.61f, 0.49f,
+            0.73f, 0.33f,
+            0.83f, 0.46f,
+            0.92f, 0.37f,
+            1.0f, 0.52f
+        )
+
+        override fun draw(c: Canvas, t: Float) {
+            val horizonY = h * 0.52f
+            val cx = w * 0.5f
+
+            // 1. Outrun twilight sky
+            p.shader = skyShader
+            c.drawRect(0f, 0f, w, horizonY, p)
+            p.shader = null
+
+            // Stars in upper sky
+            for (i in starX.indices) {
+                val tw = 0.45f + 0.55f * sin(t * TWO_PI * (1 + i % 3) + i)
+                p.color = Color.argb((tw * 210).toInt(), 240, 225, 255)
+                c.drawCircle(starX[i], starY[i], starR[i], p)
+            }
+
+            // 2. Giant Striped Outrun Sun
+            val sunR = 112f
+            val sunY = horizonY - 26f
+            // Outer neon halo
+            p.shader = RadialGradient(
+                cx, sunY, sunR * 1.65f,
+                Color.argb(145, 255, 65, 165), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            c.drawCircle(cx, sunY, sunR * 1.65f, p)
+            // Sun disc gradient
+            p.shader = LinearGradient(
+                cx, sunY - sunR, cx, sunY + sunR,
+                intArrayOf(Color.rgb(255, 240, 95), Color.rgb(255, 130, 55), Color.rgb(255, 32, 135)),
+                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            )
+            c.save()
+            c.clipRect(0f, 0f, w, horizonY)
+            c.drawCircle(cx, sunY, sunR, p)
+            p.shader = null
+
+            // Iconic horizontal synthwave cutouts across lower half of sun
+            p.color = Color.rgb(92, 14, 78)
+            for (s in 0 until 7) {
+                val stripeY = sunY + 6f + s * 13.5f
+                val stripeH = 2.0f + s * 0.95f
+                c.drawRect(cx - sunR - 4f, stripeY, cx + sunR + 4f, stripeY + stripeH, p)
+            }
+            c.restore()
+
+            // 3. Wireframe Neon Mountain Silhouette
+            val mPath = Path().apply {
+                moveTo(0f, horizonY)
+                for (i in mountainPts.indices step 2) {
+                    lineTo(mountainPts[i] * w, mountainPts[i + 1] * h)
+                }
+                lineTo(w, horizonY)
+                close()
+            }
+            p.color = Color.rgb(14, 6, 32)
+            c.drawPath(mPath, p)
+
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.2f
+            p.color = Color.rgb(65, 235, 255)
+            val ridgePath = Path().apply {
+                for (i in mountainPts.indices step 2) {
+                    val mx = mountainPts[i] * w
+                    val my = mountainPts[i + 1] * h
+                    if (i == 0) moveTo(mx, my) else lineTo(mx, my)
+                }
+            }
+            c.drawPath(ridgePath, p)
+            // Subtle inner wireframe ridges
+            p.strokeWidth = 1.2f
+            p.color = Color.argb(120, 255, 65, 210)
+            for (i in 2 until mountainPts.size - 2 step 4) {
+                val px = mountainPts[i] * w
+                val py = mountainPts[i + 1] * h
+                c.drawLine(px, py, px - 22f, horizonY, p)
+                c.drawLine(px, py, px + 26f, horizonY, p)
+            }
+            p.style = Paint.Style.FILL
+
+            // 4. Deep Synthwave Ground & 3D Perspective Neon Laser Grid
+            p.shader = LinearGradient(0f, horizonY, 0f, h, Color.rgb(24, 6, 48), Color.rgb(7, 3, 18), Shader.TileMode.CLAMP)
+            c.drawRect(0f, horizonY, w, h, p)
+            p.shader = null
+
+            // Bright horizon laser bar
+            p.shader = LinearGradient(0f, horizonY - 4f, 0f, horizonY + 14f, Color.argb(220, 255, 70, 200), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawRect(0f, horizonY - 3f, w, horizonY + 14f, p)
+            p.shader = null
+
+            p.style = Paint.Style.STROKE
+            // Converging perspective vertical grid lines
+            val numVLines = 18
+            for (i in -numVLines / 2..numVLines / 2) {
+                val topX = cx + i * 24f
+                val botX = cx + i * 168f
+                p.strokeWidth = if (abs(i) <= 1) 2.2f else 1.5f
+                p.color = if (i % 2 == 0) Color.argb(185, 255, 45, 195) else Color.argb(150, 50, 235, 255)
+                c.drawLine(topX, horizonY, botX, h, p)
+            }
+
+            // Racing horizontal grid lines (seamless 12-cycle scroll!)
+            val numHLines = 14
+            val scroll = (t * 12f) % 1f
+            for (i in 0 until numHLines) {
+                val z = (i.toFloat() + scroll) / numHLines.toFloat()
+                val persp = z * z * z
+                val y = horizonY + persp * (h - horizonY)
+                p.strokeWidth = 1.0f + persp * 2.2f
+                val alpha = (60 + persp * 195).toInt().coerceIn(40, 255)
+                p.color = Color.argb(alpha, 55, 238, 255)
+                c.drawLine(0f, y, w, y, p)
+            }
+            p.style = Paint.Style.FILL
+
+            // 5. Flying Hover-DeLorean (Back to the Future Part II chase view)
+            val hoverY = h * 0.68f + sin(t * TWO_PI * 3f) * 10f
+            val hoverX = cx + sin(t * TWO_PI * 2f) * 34f
+            val bank = sin(t * TWO_PI * 2f) * 6.5f
+            drawHoverDelorean(c, hoverX, hoverY, bank, t)
+        }
+
+        private fun drawHoverDelorean(c: Canvas, cx: Float, cy: Float, bankDeg: Float, t: Float) {
+            // Neon cyan undercarriage glow reflected onto the laser grid below
+            val pulse = 0.85f + 0.15f * sin(t * TWO_PI * 16f)
+            p.shader = RadialGradient(
+                cx, cy + 56f, 110f * pulse,
+                Color.argb(135, 45, 235, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            c.drawOval(cx - 115f, cy + 32f, cx + 115f, cy + 78f, p)
+            p.shader = null
+
+            c.save()
+            c.translate(cx, cy)
+            c.rotate(bankDeg)
+
+            // Twin electric-blue / orange 88-MPH hover exhaust trails behind rear vents
+            for (side in intArrayOf(-1, 1)) {
+                val vx = side * 34f
+                val vy = 6f
+                val trailLen = 78f * pulse
+                p.shader = LinearGradient(
+                    vx, vy, vx + side * 12f, vy + trailLen,
+                    Color.argb(235, 95, 245, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                val plume = Path().apply {
+                    moveTo(vx - 11f, vy)
+                    lineTo(vx + 11f, vy)
+                    lineTo(vx + side * 16f, vy + trailLen)
+                    lineTo(vx + side * 4f, vy + trailLen)
+                    close()
+                }
+                c.drawPath(plume, p)
+                p.shader = null
+
+                // Fiery core inside reactor thruster
+                p.color = Color.argb(220, 255, 165, 65)
+                c.drawOval(vx - 8f, vy - 2f, vx + 8f, vy + 18f * pulse, p)
+                p.color = Color.rgb(220, 252, 255)
+                c.drawOval(vx - 5f, vy, vx + 5f, vy + 9f, p)
+            }
+
+            // Folded horizontal glowing hover-wheels underneath!
+            for (side in intArrayOf(-1, 1)) {
+                val wx = side * 72f
+                val wy = 34f
+                p.shader = RadialGradient(
+                    wx, wy + 6f, 30f * pulse,
+                    Color.argb(185, 50, 235, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawCircle(wx, wy + 6f, 30f * pulse, p)
+                p.shader = null
+                p.color = Color.rgb(24, 28, 38)
+                c.drawRoundRect(wx - 22f, wy - 5f, wx + 22f, wy + 7f, 4f, 4f, p)
+                p.color = Color.rgb(120, 248, 255)
+                c.drawRect(wx - 16f, wy + 3f, wx + 16f, wy + 7f, p)
+            }
+
+            // Lower rear bumper (dark charcoal)
+            p.color = Color.rgb(26, 26, 36)
+            c.drawRoundRect(-88f, 14f, 88f, 34f, 6f, 6f, p)
+
+            // Main brushed stainless-steel rear body (classic wedge shape)
+            val bodyPath = Path().apply {
+                moveTo(-88f, 16f)
+                lineTo(-82f, -12f)
+                lineTo(-58f, -44f)
+                lineTo(58f, -44f)
+                lineTo(82f, -12f)
+                lineTo(88f, 16f)
+                close()
+            }
+            p.shader = LinearGradient(
+                0f, -44f, 0f, 18f,
+                intArrayOf(Color.rgb(205, 195, 225), Color.rgb(128, 124, 152), Color.rgb(58, 52, 82)),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            c.drawPath(bodyPath, p)
+            p.shader = null
+
+            // Pink/cyan synthwave rim highlight along roof & shoulders
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.0f
+            p.color = Color.argb(190, 255, 110, 215)
+            c.drawLine(-58f, -44f, 58f, -44f, p)
+            p.color = Color.argb(180, 80, 240, 255)
+            c.drawLine(-82f, -12f, 82f, -12f, p)
+            p.style = Paint.Style.FILL
+
+            // Iconic black rear window louvers (жалюзи)
+            val louverBg = Path().apply {
+                moveTo(-54f, -41f)
+                lineTo(54f, -41f)
+                lineTo(66f, -14f)
+                lineTo(-66f, -14f)
+                close()
+            }
+            p.color = Color.rgb(16, 14, 28)
+            c.drawPath(louverBg, p)
+            p.color = Color.rgb(74, 70, 96)
+            for (slat in 0 until 5) {
+                val sy = -38f + slat * 5.2f
+                val inset = 54f + slat * 2.4f
+                c.drawRect(-inset, sy, inset, sy + 2.2f, p)
+            }
+
+            // Twin Time-Machine rear reactor exhaust vents (flux vents)
+            p.color = Color.rgb(36, 40, 56)
+            c.drawRoundRect(-48f, -16f, -20f, 6f, 3f, 3f, p)
+            c.drawRoundRect(20f, -16f, 48f, 6f, 3f, 3f, p)
+            p.color = Color.rgb(95, 242, 255)
+            c.drawRect(-44f, -10f, -24f, -5f, p)
+            c.drawRect(24f, -10f, 44f, -5f, p)
+
+            // Iconic glowing DeLorean grid taillights + red aura
+            p.shader = RadialGradient(-62f, 4f, 38f, Color.argb(145, 255, 24, 58), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(-62f, 4f, 38f, p)
+            p.shader = RadialGradient(62f, 4f, 38f, Color.argb(145, 255, 24, 58), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(62f, 4f, 38f, p)
+            p.shader = null
+
+            // Left & right taillight housings
+            for (side in intArrayOf(-1, 1)) {
+                val left = if (side < 0) -82f else 36f
+                val right = if (side < 0) -36f else 82f
+                p.color = Color.rgb(255, 34, 64)
+                c.drawRect(left, -4f, right, 10f, p)
+                p.color = Color.rgb(255, 185, 55)
+                val amberL = if (side < 0) -82f else 66f
+                val amberR = if (side < 0) -66f else 82f
+                c.drawRect(amberL, -4f, amberR, 3f, p)
+                // Black grid dividers on taillights
+                p.color = Color.rgb(20, 14, 24)
+                c.drawRect(left, 2.5f, right, 4f, p)
+            }
+
+            // OUTATIME glowing license plate in center!
+            p.color = Color.rgb(245, 240, 225)
+            c.drawRoundRect(-18f, 16f, 18f, 29f, 2f, 2f, p)
+            p.color = Color.rgb(255, 85, 45)
+            c.drawRect(-14f, 20f, 14f, 25f, p)
+
+            c.restore()
         }
     }
 }
