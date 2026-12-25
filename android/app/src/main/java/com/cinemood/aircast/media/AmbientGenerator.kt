@@ -29,7 +29,8 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
-enum class AmbientScene(val id: String, val label: String, val isClock: Boolean = false) {
+enum class AmbientScene(val id: String, val label: String, val isClock: Boolean = false, val durationSec: Int = 16) {
+    JET_FLIGHT("jet", "✈ Истребитель", durationSec = 24),
     ALPS_WINDOW("alps", "🏔 Альпы"),
     CHRISTMAS("xmas", "🎄 Рождество"),
     FIREWORKS("fireworks", "🎆 Салют"),
@@ -143,10 +144,11 @@ object AmbientGenerator {
             encoder.start()
 
             val renderer = createRenderer(scene, WIDTH.toFloat(), HEIGHT.toFloat())
+            val totalFrames = FPS * scene.durationSec
 
-            for (frame in 0 until TOTAL_FRAMES) {
+            for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val t = frame.toFloat() / TOTAL_FRAMES.toFloat()
+                val t = frame.toFloat() / totalFrames.toFloat()
 
                 val canvas = inputSurface.lockCanvas(null)
                 try {
@@ -172,8 +174,8 @@ object AmbientGenerator {
                 }
 
                 drainEncoder(endOfStream = false)
-                if (frame % 12 == 0 || frame == TOTAL_FRAMES - 1) {
-                    onProgress(((frame + 1) * 100 / TOTAL_FRAMES).coerceIn(0, 99))
+                if (frame % 12 == 0 || frame == totalFrames - 1) {
+                    onProgress(((frame + 1) * 100 / totalFrames).coerceIn(0, 99))
                 }
             }
 
@@ -275,6 +277,7 @@ object AmbientGenerator {
     }
 
     private fun createRenderer(scene: AmbientScene, w: Float, h: Float): SceneRenderer = when (scene) {
+        AmbientScene.JET_FLIGHT -> JetFlightRenderer(w, h)
         AmbientScene.ALPS_WINDOW -> AlpsWindowRenderer(w, h)
         AmbientScene.CHRISTMAS -> ChristmasRenderer(w, h)
         AmbientScene.FIREWORKS -> FireworksRenderer(w, h)
@@ -1017,6 +1020,334 @@ object AmbientGenerator {
                 }
                 c.drawPath(path, p)
             }
+        }
+    }
+
+    // 9. Fighter Jet Flight Around Earth (Night -> Sunrise -> Noon -> Sunset -> Night)
+    private class JetFlightRenderer(private val w: Float, private val h: Float) : SceneRenderer {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rng = Random(2026)
+
+        private data class Cloud(val xFrac: Float, val z0: Float, val wScale: Float, val hScale: Float, val layer: Int)
+        private data class CityDot(val xFrac: Float, val z0: Float, val size: Float)
+
+        private val starsX = FloatArray(110) { rng.nextFloat() * w }
+        private val starsY = FloatArray(110) { rng.nextFloat() * h * 0.56f }
+        private val starsR = FloatArray(110) { 0.8f + rng.nextFloat() * 1.6f }
+
+        private val clouds = List(38) {
+            Cloud(
+                xFrac = rng.nextFloat() * 2.2f - 1.1f,
+                z0 = rng.nextFloat(),
+                wScale = 0.6f + rng.nextFloat() * 1.1f,
+                hScale = 0.5f + rng.nextFloat() * 0.7f,
+                layer = it % 3
+            )
+        }
+
+        private val cityDots = List(85) {
+            CityDot(
+                xFrac = rng.nextFloat() * 2.0f - 1.0f,
+                z0 = rng.nextFloat(),
+                size = 1.2f + rng.nextFloat() * 2.4f
+            )
+        }
+
+        private fun lerpColor(c1: Int, c2: Int, f: Float): Int {
+            val k = f.coerceIn(0f, 1f)
+            val r = (Color.red(c1) + (Color.red(c2) - Color.red(c1)) * k).toInt()
+            val g = (Color.green(c1) + (Color.green(c2) - Color.green(c1)) * k).toInt()
+            val b = (Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * k).toInt()
+            return Color.rgb(r, g, b)
+        }
+
+        private fun samplePalette(t: Float, keys: IntArray): Int {
+            val n = keys.size
+            val pos = (t % 1f) * n
+            val i0 = pos.toInt() % n
+            val i1 = (i0 + 1) % n
+            return lerpColor(keys[i0], keys[i1], pos - pos.toInt())
+        }
+
+        // Cycle keys: [0=Night, 1=Dawn, 2=Noon, 3=Golden Sunset, 4=Dusk]
+        private val zenithKeys = intArrayOf(
+            Color.rgb(4, 8, 22),
+            Color.rgb(26, 36, 78),
+            Color.rgb(18, 92, 188),
+            Color.rgb(48, 28, 76),
+            Color.rgb(12, 16, 42)
+        )
+        private val horizonKeys = intArrayOf(
+            Color.rgb(14, 24, 52),
+            Color.rgb(245, 118, 78),
+            Color.rgb(142, 206, 250),
+            Color.rgb(255, 96, 52),
+            Color.rgb(42, 26, 68)
+        )
+        private val groundKeys = intArrayOf(
+            Color.rgb(8, 14, 28),
+            Color.rgb(44, 48, 70),
+            Color.rgb(26, 78, 128),
+            Color.rgb(58, 38, 52),
+            Color.rgb(12, 18, 36)
+        )
+        private val cloudKeys = intArrayOf(
+            Color.rgb(34, 46, 76),
+            Color.rgb(255, 178, 140),
+            Color.rgb(242, 248, 255),
+            Color.rgb(255, 145, 108),
+            Color.rgb(66, 52, 88)
+        )
+
+        override fun draw(c: Canvas, t: Float) {
+            val skyTop = samplePalette(t, zenithKeys)
+            val skyHor = samplePalette(t, horizonKeys)
+            val groundCol = samplePalette(t, groundKeys)
+            val cloudCol = samplePalette(t, cloudKeys)
+
+            // Night factor (1 at night t~0/0.95, 0 at midday t~0.45)
+            val sunElev = -cos(t * TWO_PI) // -1 at t=0 (midnight), +1 at t=0.5 (noon)
+            val nightFactor = ((-sunElev + 0.15f) / 1.15f).coerceIn(0f, 1f)
+            val horizonY = h * 0.50f
+
+            // 1. Sky gradient
+            p.shader = LinearGradient(0f, 0f, 0f, horizonY + 18f, skyTop, skyHor, Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, horizonY + 18f, p)
+            p.shader = null
+
+            // 2. Stars visible at night / dawn / dusk
+            if (nightFactor > 0.05f) {
+                for (i in starsX.indices) {
+                    val tw = 0.55f + 0.45f * sin(t * TWO_PI * 4f + i)
+                    val a = (nightFactor * tw * 235f).toInt().coerceIn(0, 240)
+                    p.color = Color.argb(a, 232, 242, 255)
+                    c.drawCircle(starsX[i], starsY[i], starsR[i], p)
+                }
+            }
+
+            // 3. Sun & Moon orbiting across the sky
+            val sunAngle = t * TWO_PI - PI.toFloat() / 2f
+            val sunX = w * 0.5f + cos(sunAngle) * w * 0.44f
+            val sunY = horizonY - sin(sunAngle) * h * 0.38f
+            if (sunY < horizonY + 35f) {
+                val sunR = 115f
+                val sunColor = if (sunElev < 0.35f) Color.rgb(255, 145, 70) else Color.rgb(255, 245, 210)
+                p.shader = RadialGradient(
+                    sunX, sunY, sunR,
+                    Color.argb(195, Color.red(sunColor), Color.green(sunColor), Color.blue(sunColor)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawCircle(sunX, sunY, sunR, p)
+                p.shader = null
+                p.color = Color.rgb(255, 252, 235)
+                c.drawCircle(sunX, sunY, 19f, p)
+            }
+
+            // Moon on opposite side
+            val moonX = w * 0.5f - cos(sunAngle) * w * 0.42f
+            val moonY = horizonY + sin(sunAngle) * h * 0.34f
+            if (moonY < horizonY + 20f && nightFactor > 0.15f) {
+                p.shader = RadialGradient(
+                    moonX, moonY, 64f,
+                    Color.argb((nightFactor * 120).toInt(), 210, 230, 255),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawCircle(moonX, moonY, 64f, p)
+                p.shader = null
+                p.color = Color.argb((nightFactor * 240).toInt(), 240, 248, 255)
+                c.drawCircle(moonX, moonY, 13f, p)
+            }
+
+            // 4. Curved Earth surface & ocean below horizon
+            val earthTop = horizonY - 4f
+            p.shader = LinearGradient(
+                0f, earthTop, 0f, h,
+                lerpColor(skyHor, groundCol, 0.45f), groundCol, Shader.TileMode.CLAMP
+            )
+            val earthPath = Path().apply {
+                moveTo(0f, earthTop + 14f)
+                quadTo(w * 0.5f, earthTop - 16f, w, earthTop + 14f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            c.drawPath(earthPath, p)
+            p.shader = null
+
+            // Atmospheric rim glow along planet curvature
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 6f
+            p.color = Color.argb(110, Color.red(skyHor), Color.green(skyHor), Color.blue(skyHor))
+            val rimPath = Path().apply {
+                moveTo(0f, earthTop + 14f)
+                quadTo(w * 0.5f, earthTop - 16f, w, earthTop + 14f)
+            }
+            c.drawPath(rimPath, p)
+            p.style = Paint.Style.FILL
+
+            // 5. Scrolling glowing city grids at night (3D perspective streaming toward camera!)
+            if (nightFactor > 0.18f) {
+                for (d in cityDots) {
+                    val z = (d.z0 + t * 8f) % 1f // 0 = far horizon, 1 = under jet
+                    val persp = z * z
+                    val py = horizonY + 8f + persp * (h - horizonY + 12f)
+                    val px = w * 0.5f + d.xFrac * w * (0.14f + persp * 0.78f)
+                    val a = (nightFactor * (0.3f + 0.7f * z) * 235f).toInt().coerceIn(0, 245)
+                    p.color = Color.argb(a, 255, 206, 118)
+                    c.drawCircle(px, py, d.size * (0.5f + persp * 1.4f), p)
+                }
+            }
+
+            // 6. Sun shimmer reflection on ocean during dawn / day / sunset
+            if (sunY < horizonY + 25f) {
+                for (row in 0 until 12) {
+                    val ry = horizonY + 14f + row * 17f
+                    val halfW = (24f + row * 7f) * (0.75f + 0.25f * sin(t * TWO_PI * 6f + row))
+                    val alpha = (95 - row * 6).coerceIn(14, 95)
+                    p.color = Color.argb(alpha, 255, 224, 155)
+                    c.drawOval(sunX - halfW, ry - 2f, sunX + halfW, ry + 2.5f, p)
+                }
+            }
+
+            // 7. Fast perspective cloud sea racing beneath the fighter jet
+            val sortedClouds = clouds.sortedBy { ((it.z0 + t * (4f + it.layer * 2f)) % 1f) }
+            for (cl in sortedClouds) {
+                val speed = 4f + cl.layer * 2f
+                val z = (cl.z0 + t * speed) % 1f
+                val persp = z * z
+                val cy = horizonY + 6f + persp * (h - horizonY + 45f)
+                val cx = w * 0.5f + cl.xFrac * w * (0.15f + persp * 0.92f)
+                val cw = (24f + persp * 155f) * cl.wScale
+                val ch = (6f + persp * 34f) * cl.hScale
+                val alpha = (sin(z * PI.toFloat()) * 175f).toInt().coerceIn(0, 185)
+                p.color = Color.argb(alpha, Color.red(cloudCol), Color.green(cloudCol), Color.blue(cloudCol))
+                c.drawOval(cx - cw * 0.5f, cy - ch * 0.5f, cx + cw * 0.5f, cy + ch * 0.5f, p)
+            }
+
+            // 8. Fighter Jet (sleek twin-tail chase view banking smoothly through the sky)
+            val bankDeg = sin(t * TWO_PI * 2f) * 14f
+            val jetX = w * 0.5f + sin(t * TWO_PI * 2f) * 38f
+            val jetY = h * 0.62f + cos(t * TWO_PI * 3f) * 12f
+            drawFighterJet(c, jetX, jetY, bankDeg, t, nightFactor, skyHor)
+        }
+
+        private fun drawFighterJet(
+            c: Canvas,
+            cx: Float,
+            cy: Float,
+            bankDeg: Float,
+            t: Float,
+            nightFactor: Float,
+            rimLightColor: Int
+        ) {
+            c.save()
+            c.translate(cx, cy)
+            c.rotate(bankDeg)
+
+            // Supersonic wingtip vapor trails streaming down/back
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 3.2f
+            p.color = Color.argb(115, 235, 245, 255)
+            c.drawLine(-114f, 34f, -138f, 165f, p)
+            c.drawLine(114f, 34f, 138f, 165f, p)
+            p.style = Paint.Style.FILL
+
+            // Twin flickering afterburner plumes
+            val burn = 0.85f + 0.15f * sin(t * TWO_PI * 24f)
+            for (side in intArrayOf(-1, 1)) {
+                val nx = side * 14f
+                val ny = 42f
+                p.shader = RadialGradient(
+                    nx, ny + 20f, 34f * burn,
+                    Color.argb(210, 255, 165, 60), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                c.drawCircle(nx, ny + 20f, 34f * burn, p)
+                p.shader = null
+
+                // Outer orange jet cone
+                val flameOuter = Path().apply {
+                    moveTo(nx - 7f, ny)
+                    lineTo(nx + 7f, ny)
+                    lineTo(nx, ny + 54f * burn)
+                    close()
+                }
+                p.color = Color.argb(220, 255, 130, 35)
+                c.drawPath(flameOuter, p)
+
+                // Inner electric blue-white core
+                val flameCore = Path().apply {
+                    moveTo(nx - 4.5f, ny)
+                    lineTo(nx + 4.5f, ny)
+                    lineTo(nx, ny + 30f * burn)
+                    close()
+                }
+                p.color = Color.argb(245, 185, 238, 255)
+                c.drawPath(flameCore, p)
+            }
+
+            // Main swept delta wings
+            val bodyDark = lerpColor(Color.rgb(42, 48, 60), Color.rgb(18, 22, 32), nightFactor)
+            val bodyHighlight = lerpColor(Color.rgb(92, 102, 118), rimLightColor, 0.35f)
+
+            val wings = Path().apply {
+                moveTo(0f, -68f)        // sharp nose
+                lineTo(15f, -20f)
+                lineTo(116f, 26f)       // right wingtip
+                lineTo(112f, 38f)
+                lineTo(36f, 28f)
+                lineTo(54f, 44f)        // right tailplane
+                lineTo(24f, 46f)
+                lineTo(20f, 40f)
+                lineTo(-20f, 40f)
+                lineTo(-24f, 46f)
+                lineTo(-54f, 44f)       // left tailplane
+                lineTo(-36f, 28f)
+                lineTo(-112f, 38f)
+                lineTo(-116f, 26f)      // left wingtip
+                lineTo(-15f, -20f)
+                close()
+            }
+            p.color = bodyDark
+            c.drawPath(wings, p)
+
+            // Upper fuselage spine highlight
+            val spine = Path().apply {
+                moveTo(0f, -68f)
+                lineTo(14f, -14f)
+                lineTo(20f, 38f)
+                lineTo(-20f, 38f)
+                lineTo(-14f, -14f)
+                close()
+            }
+            p.color = bodyHighlight
+            c.drawPath(spine, p)
+
+            // Twin angled vertical stabilizers (F-22 / Su-57 style)
+            p.color = lerpColor(bodyDark, Color.BLACK, 0.25f)
+            val finL = Path().apply {
+                moveTo(-16f, 16f); lineTo(-34f, -12f); lineTo(-28f, 38f); lineTo(-14f, 38f); close()
+            }
+            val finR = Path().apply {
+                moveTo(16f, 16f); lineTo(34f, -12f); lineTo(28f, 38f); lineTo(14f, 38f); close()
+            }
+            c.drawPath(finL, p)
+            c.drawPath(finR, p)
+
+            // Cockpit canopy tinted gold/blue
+            p.color = Color.rgb(32, 42, 62)
+            c.drawOval(-6.5f, -44f, 6.5f, -14f, p)
+            p.color = Color.argb(145, 255, 220, 145)
+            c.drawOval(-3.5f, -40f, 3.5f, -22f, p)
+
+            // Wingtip navigation lights (Red left, Green right, subtle pulse)
+            val navPulse = 0.65f + 0.35f * sin(t * TWO_PI * 10f)
+            val navA = (navPulse * 255).toInt()
+            p.color = Color.argb(navA, 255, 55, 55)
+            c.drawCircle(-114f, 31f, 3.2f, p)
+            p.color = Color.argb(navA, 60, 255, 110)
+            c.drawCircle(114f, 31f, 3.2f, p)
+
+            c.restore()
         }
     }
 }

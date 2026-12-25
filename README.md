@@ -146,7 +146,8 @@ phone or tablet **without a PC**:
   and 1280px scaling), configurable interval (`3/5/10/30s`), shuffle, and
   multi-photo Share from Google Photos.
 - **Built-in offline Ambient & Nightlight scenes** (procedurally encoded on
-  device at `768×432` H.264 & cached): Snowy Alps window, Christmas tree,
+  device at `768×432` H.264 & cached): Fighter Jet around Earth (full
+  night/sunrise/noon/sunset cycle), Snowy Alps window, Christmas tree,
   Fireworks, Moonlit lake from a tent, Starry sky, Aquarium, Fractals,
   Fireplace, and an ultra-low-power ceiling Night Clock.
 - **Projector remote controls**: Sleep timer (`15/30/45/60m`), Loop,
