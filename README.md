@@ -105,6 +105,43 @@ then re-run `aircast`. (Confirming whether it stays awake on its own is a TODO.)
 - [x] Copying files into the cube's own storage ("Мои истории → usb") over MTP
       — works, see `push-to-cube.ps1`.
 
+## Android App (`android/`)
+
+A standalone native Android app (**CINEMOOD AirCast**, Android 7.0–16 / Pixel
+8a, Pixel 9a, Xiaomi phones & Pad SE) lets you cast directly from an Android
+phone or tablet **without a PC**:
+
+- **Local videos** (Gallery, Downloads, Telegram, Google Photos) streamed via an
+  embedded HTTP 206 Range server.
+- **Hardware 480p auto-optimization & HDR→SDR tone-mapping** (Jetpack Media3
+  Transformer): automatically converts heavy 1080p/4K/HEVC/10-bit HDR camera
+  videos into smooth 480p H.264/AAC for the Allwinner A33 cube.
+- **Rotation (`0° / 90° / 180° / 270°`)** for both photos (instant) and videos
+  (baked into pixels via Media3).
+- **Offline prep & resilient downloads**: pre-transcode long movies into
+  `Movies/CINEMOOD` or download YouTube / direct MP4 / HLS `.m3u8` / web
+  streams with automatic retry/resume for offline viewing over phone Hotspot
+  (2.4 GHz).
+- **Built-in WebView video sniffer** for streaming sites with login/cookies
+  (e.g., `ororo.tv`) — captures `.m3u8`/`.mp4` streams with `Cookie`/`Referer`
+  and proxies them over plain LAN HTTP to the cube.
+- **Photos & slideshows** via native AirPlay `PUT /photo` (with EXIF rotation
+  and 1280px scaling), including multi-photo Share from Google Photos.
+- **Smart discovery**: SSDP + mDNS + fast unicast TCP/7000 subnet scan across
+  Wi-Fi and Hotspot interfaces (works across 5 GHz ↔ 2.4 GHz routers and
+  Hotspot + 4G/5G).
+- **Background playback**: runs as a `mediaPlayback` Foreground Service with
+  WakeLock/WifiLock and playback controls (Play/Pause, `±15s`, seek bar,
+  rotate, Stop).
+
+Build the APK locally (JDK 17 + Android SDK 34):
+
+```sh
+cd android
+gradle assembleDebug
+# -> android/app/build/outputs/apk/debug/app-debug.apk
+```
+
 ## Files
 
 | file             | purpose                                                        |
@@ -114,6 +151,7 @@ then re-run `aircast`. (Confirming whether it stays awake on its own is a TODO.)
 | `setup.ps1`      | one-time inbound firewall rule (run as admin)                  |
 | `prepare.ps1`    | transcode a heavy file to a cube-friendly MP4 (needs ffmpeg)   |
 | `push-to-cube.ps1` | copy videos into the cube's memory over USB (no PC to watch) |
+| `android/`       | native Android app (Kotlin, local video, URL/HLS, YouTube, photos) |
 
 ## License
 

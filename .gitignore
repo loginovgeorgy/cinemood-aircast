@@ -19,3 +19,9 @@ _air/
 # OS cruft
 Thumbs.db
 .DS_Store
+
+# Android build artifacts
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/

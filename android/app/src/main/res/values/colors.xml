@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#0F1117</color>
+    <color name="surface_card">#1A1D27</color>
+    <color name="surface_elevated">#242938</color>
+    <color name="accent_primary">#6C8CFF</color>
+    <color name="accent_secondary">#FF6B6B</color>
+    <color name="accent_green">#3DD598</color>
+    <color name="text_primary">#F3F5F9</color>
+    <color name="text_secondary">#9BA3B4</color>
+    <color name="divider_subtle">#2C3244</color>
+    <color name="ic_launcher_bg">#161B2E</color>
+</resources>

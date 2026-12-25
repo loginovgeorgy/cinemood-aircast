@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CINEMOOD AirCast</string>
+    <string name="share_label">Отправить на CINEMOOD</string>
+    <string name="hint_url">Ссылка YouTube, .mp4, .m3u8 или фото…</string>
+    <string name="share_tip">Совет: открывайте видео в Галерее, Telegram, YouTube или браузере → жмите «Поделиться» → «Отправить на CINEMOOD». Экран телефона можно гасить во время фильма.</string>
+</resources>
