@@ -57,6 +57,25 @@ python aircast.py movie.mp4 --cube 192.168.1.183 --port 8900
 `aircast` auto-detects your PC's LAN IP and auto-discovers the cube by SSDP; pass
 `--cube <ip>` to skip discovery. Press **Ctrl-C** to stop.
 
+## Bonus: copy into the cube's memory (watch with no PC)
+
+The cube also plays files from its **own internal memory** (~12 GB), shown under
+**"Мои истории → usb"**. You can copy straight into it over the USB cable — no
+flash drive, and once copied the cube plays them on its own (no PC needed):
+
+```powershell
+./push-to-cube.ps1 "C:\Videos\movie.mp4"      # one file
+./push-to-cube.ps1 "C:\Videos\cartoons"       # a whole folder of videos
+./push-to-cube.ps1 -List                       # what is on the cube now
+./push-to-cube.ps1 -Remove "movie.mp4"         # delete from the cube
+```
+
+It finds the cube's MTP storage, creates the `usb` folder if missing, copies,
+and waits until each file is fully written. If a new file does not show on the
+cube at once, unplug the cable — the cube re-scans its memory on disconnect.
+(The cube has a single micro-USB port, so the cable and a flash can't be in at
+the same time; it runs on battery, so unplug and watch.)
+
 ## Heavy or incompatible files
 
 The A33 is weak and the display is 480p. Ordinary **H.264 (Main) + AAC** MP4s
@@ -83,8 +102,8 @@ then re-run `aircast`. (Confirming whether it stays awake on its own is a TODO.)
 - [ ] `prepare.ps1` presets validated against more source formats.
 - [ ] Photo (`/photo`) and audio streaming — AirReceiver uses separate
       protocols; not implemented yet.
-- [ ] Copying files into the cube's own storage ("Мои истории") over MTP —
-      separate from casting; untested.
+- [x] Copying files into the cube's own storage ("Мои истории → usb") over MTP
+      — works, see `push-to-cube.ps1`.
 
 ## Files
 
@@ -94,6 +113,7 @@ then re-run `aircast`. (Confirming whether it stays awake on its own is a TODO.)
 | `cast.ps1`       | thin Windows wrapper (`./cast.ps1 movie.mp4`)                  |
 | `setup.ps1`      | one-time inbound firewall rule (run as admin)                  |
 | `prepare.ps1`    | transcode a heavy file to a cube-friendly MP4 (needs ffmpeg)   |
+| `push-to-cube.ps1` | copy videos into the cube's memory over USB (no PC to watch) |
 
 ## License
 
